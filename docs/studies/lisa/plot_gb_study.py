@@ -25,6 +25,7 @@ import numpy as np
 from lisa_gb_study import (
     A_WDM,
     D_WDM,
+    NT,
     POSTERIOR_LABELS,
     _make_grid,
     configure_production_env,
@@ -59,7 +60,7 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     from wdm_transform.signal_processing import wdm_noise_variance
 
     inj = injection_for_seed(seed, grid=grid, jgb=jgb)
-    n = grid["n_total"]; dt = inj["dt"]; freqs = inj["freqs"]; f0 = float(inj["source_params"][0])
+    n = grid["n_total"]; dt = inj["dt"]; freqs = inj["freqs"]
     data_A = np.fft.irfft(inj["data_rfft"][0], n=n)
     psd_data = _one_sided_density(inj["data_rfft"][0], dt, n)
     psd_src = _one_sided_density(inj["signal_rfft"][0], dt, n)
@@ -72,69 +73,76 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     zoom_lo = max(lo, source_lo - source_pad)
     zoom_hi = min(hi, source_hi + source_pad)
 
-    fig = plt.figure(figsize=(11, 8), layout="constrained")
-    gs = fig.add_gridspec(2, 1, height_ratios=[1.15, 1], hspace=0.12)
-    bottom_gs = gs[1].subgridspec(1, 3, width_ratios=[1, 1, 0.055], wspace=0.22)
+    fig = plt.figure(figsize=(5.6, 4.95), layout="constrained")
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.05], hspace=0.06)
+    bottom_gs = gs[1].subgridspec(1, 3, width_ratios=[1, 1, 0.065], wspace=0.06)
 
-    # (a) frequency domain: data periodogram, instrument PSD, source; source band shaded.
+    # Keep the long periodogram rasterized while retaining vector axes.
     ax = fig.add_subplot(gs[0])
-    ax.axvspan(lo, hi, color=SRC_COL, alpha=0.12, lw=0, zorder=0)
-    ax.loglog(freqs[1:], np.where(psd_src[1:] > 1e-50, psd_src[1:], np.nan),
-              color=SRC_COL, lw=1.6, label="Injected source", zorder=1)
-    ax.loglog(freqs[1:], psd_data[1:], color=DATA_COL, lw=1.0, label="A data", zorder=2)
-    ax.loglog(freqs[1:], psd_inst[1:], color=PSD_COL, lw=2.0, label="Instrument PSD", zorder=3)
-    ax.set_xlim(1e-4, 3e-3); ax.set_ylim(1e-44, 1e-36)
-    ax.set_xticks([1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 3e-3])
-    ax.set_xticklabels([r"$10^{-4}$", r"$2\times10^{-4}$", r"$5\times10^{-4}$",
-                        r"$10^{-3}$", r"$2\times10^{-3}$", r"$3\times10^{-3}$"])
-    ax.get_xticklabels()[-1].set_ha("right")
-    ax.set_xlabel("Frequency (Hz)"); ax.set_ylabel(r"$S_h(f)$ [strain$^2$/Hz]")
-    ax.grid(True, which="both", alpha=0.18, ls=":")
-    handles, labels = ax.get_legend_handles_labels()
-    ax.legend([handles[i] for i in (1, 2, 0)], [labels[i] for i in (1, 2, 0)],
-              loc="upper right", frameon=False)
-    ax.text(0.01, 0.97, "(a)", transform=ax.transAxes, va="top", fontweight="bold")
+    ax.axvspan(lo * 1e3, hi * 1e3, color=SRC_COL, alpha=0.2, lw=0)
+    ax.loglog(freqs[1:] * 1e3, psd_data[1:], color=DATA_COL,
+              lw=0.5, label="A data", rasterized=True)
+    ax.loglog(freqs[1:] * 1e3, psd_inst[1:], color=PSD_COL, lw=1.3,
+              label="Effective PSD")
+    mask = psd_src > 1e-50
+    ax.loglog(freqs[mask] * 1e3, psd_src[mask], color=SRC_COL, lw=1.4,
+              label="Injected source")
+    ax.set_xlim(0.1, 3)
+    ax.set_ylim(1e-44, 1e-36)
+    ax.set_xticks([0.1, 0.2, 0.5, 1, 2, 3], labels=["0.1", "0.2", "0.5", "1", "2", "3"])
+    ax.tick_params(which="minor", labelbottom=False)
+    ylabel = r"Effective PSD [template units$^2$/Hz]"
+    ax.set_xlabel("Frequency [mHz]")
+    ax.set_ylabel(ylabel, fontsize=8)
+    ax.legend(loc="upper center", frameon=False, fontsize=8, labelspacing=0.2)
+    ax.text(0.02, 0.96, "(a)", transform=ax.transAxes, va="top", fontweight="bold",
+            bbox=dict(facecolor="white", edgecolor="none", pad=0.5))
 
-    # (b) frequency-domain source-band zoom.
     ax2 = fig.add_subplot(bottom_gs[0])
     m = (freqs >= zoom_lo) & (freqs <= zoom_hi)
-    ax2.semilogy(freqs[m] * 1e3, np.where(psd_src[m] > 1e-50, psd_src[m], np.nan),
-                 color=SRC_COL, lw=1.8, zorder=1)
-    ax2.semilogy(freqs[m] * 1e3, psd_data[m], color=DATA_COL, lw=1.0, zorder=2)
-    ax2.semilogy(freqs[m] * 1e3, psd_inst[m], color=PSD_COL, lw=1.4, zorder=3)
+    ax2.semilogy(freqs[m] * 1e3, psd_data[m], color=DATA_COL, lw=0.8)
+    ax2.semilogy(freqs[m] * 1e3, psd_inst[m], color=PSD_COL, lw=1.1)
+    ax2.semilogy(freqs[m] * 1e3, np.where(mask[m], psd_src[m], np.nan),
+                 color=SRC_COL, lw=1.4)
     ax2.set_xlim(zoom_lo * 1e3, zoom_hi * 1e3)
-    ax2.set_xlabel("Frequency (mHz)"); ax2.set_ylabel(r"$S_h(f)$ [strain$^2$/Hz]")
-    ax2.grid(True, which="both", alpha=0.18, ls=":")
-    ax2.text(0.02, 0.96, "(b)", transform=ax2.transAxes, va="top", fontweight="bold")
+    ax2.set_xlabel("Frequency [mHz]")
+    ax2.set_ylabel(ylabel, fontsize=8)
+    ax2.text(0.04, 0.96, "(b)", transform=ax2.transAxes, va="top", fontweight="bold")
 
     # (c) WDM time-frequency source-band zoom, whitened to ~unit noise.
     ax3 = fig.add_subplot(bottom_gs[1])
     cax = fig.add_subplot(bottom_gs[2])
-    nt = 64
+    nt = NT
     wdm = TimeSeries(np.asarray(data_A, float), dt=dt).to_wdm(nt=nt, a=A_WDM, d=D_WDM)
     fg = np.asarray(wdm.freq_grid, float)
     nf = fg.size - 1
     noise_on_grid = np.interp(fg, np.linspace(0.0, float(wdm.nyquist), psd_inst.size), psd_inst)
-    var = wdm_noise_variance(noise_on_grid, nt=nt, nf=nf, dt=dt)
-    whiten = np.sqrt(np.where(np.isfinite(var) & (var > 0), var, np.inf))
-    img = (np.abs(np.asarray(wdm.coeffs[0], float)) / whiten[None, :]).T  # (freq, time), ~N(0,1) noise
-    tg = np.asarray(wdm.time_grid, float) / 86400.0
-    norm = LogNorm(vmin=0.5, vmax=max(np.nanpercentile(img, 99.8), 3.0))
-    im = ax3.imshow(np.nan_to_num(img), aspect="auto", extent=[tg[0], tg[-1], fg[0] * 1e3, fg[-1] * 1e3],
-                    origin="lower", cmap="magma", norm=norm, interpolation="nearest", rasterized=True)
-    df = max(10.0 * (fg[1] - fg[0]), 1.5e-5)
-    ax3.set_ylim(max(1e-4, f0 - df) * 1e3, min(3e-3, f0 + df) * 1e3); ax3.set_xlim(tg[0], tg[-1])
-    ax3.set_xlabel("Time (days)"); ax3.set_ylabel("Frequency (mHz)")
-    ax3.text(0.02, 0.96, "(c)", transform=ax3.transAxes, va="top",
+    var = wdm_noise_variance(noise_on_grid, nt=nt, nf=nf, dt=dt, layout="grid")
+    # Select the same interior channels as the likelihood. Both outer
+    # columns of the physical grid are masked in the variance array.
+    band = slice(inj["band"]["band_start"], inj["band"]["band_stop"])
+    amplitude = np.abs(np.asarray(wdm.grid[0, :, band])) / np.sqrt(var[:, band])
+    tg = np.asarray(wdm.time_grid) / 86400.0
+    centers = fg[band] * 1e3
+    half_df = 0.5 * (fg[1] - fg[0]) * 1e3
+    im = ax3.imshow(
+        amplitude.T, aspect="auto",
+        extent=[tg[0], tg[-1] + (tg[1] - tg[0]),
+                centers[0] - half_df, centers[-1] + half_df],
+        origin="lower", cmap="magma", norm=LogNorm(vmin=0.1, vmax=10),
+        interpolation="nearest", rasterized=True,
+    )
+    ax3.set_xlabel("Time [days]")
+    ax3.set_ylabel("Frequency [mHz]")
+    ax3.text(0.04, 0.96, "(c)", transform=ax3.transAxes, va="top",
              color="white", fontweight="bold")
-    cbar = fig.colorbar(im, cax=cax, label="|WDM coeff| / noise std")
-    cbar.ax.yaxis.set_ticks_position("left")
-    cbar.ax.yaxis.set_label_position("left")
+    fig.colorbar(im, cax=cax, label=r"$|w_{nm}| / \sigma_{nm}$")
 
-    fig.canvas.draw()
-    ax_pos = ax.get_position()
-    ax.set_position([ax_pos.x0, ax_pos.y0, cax.get_position().x1 - ax_pos.x0, ax_pos.height])
-    fig.set_layout_engine(None)
+    from matplotlib.ticker import MaxNLocator
+    for axis in (ax, ax2, ax3, cax):
+        axis.tick_params(labelsize=8)
+    ax2.xaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
+    ax3.yaxis.set_major_locator(MaxNLocator(nbins=4))
     fig.savefig(out, dpi=300); plt.close(fig)
     print(f"[data] {out}")
 
@@ -298,6 +306,8 @@ def jsd_table(res: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=0, help="seed for the data + corner figures")
+    ap.add_argument("--data-only", action="store_true", help="Plot the injection without posterior samples")
+    ap.add_argument("--data-path", type=Path, help="Optional PNG or PDF path for the data panel")
     args = ap.parse_args()
 
     import jax
@@ -306,7 +316,11 @@ def main() -> None:
     grid = _make_grid()
     jgb = make_jgb(grid)
 
-    plot_data(args.seed, grid, jgb, OUTDIR / f"fig_data_seed{args.seed}.png")
+    data_path = args.data_path or OUTDIR / f"fig_data_seed{args.seed}.png"
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    plot_data(args.seed, grid, jgb, data_path)
+    if args.data_only:
+        return
     plot_corner(args.seed, OUTDIR / f"fig_corner_seed{args.seed}.png")
     res = _load_all()
     plot_pp(res, OUTDIR / "fig_pp.png")

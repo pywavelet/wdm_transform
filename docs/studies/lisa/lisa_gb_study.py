@@ -1,12 +1,12 @@
 """LISA galactic-binary study: frequency-domain vs WDM-domain Bayesian PE.
 
 Per seed: draw a resolved chirping GB (f0, fdot, A, random sky, phi0) and a
-target SNR, inject it via JaxGB on the A/E/T TDI channels with LISA colored
-instrument noise, and infer (f0, fdot, A, phi0) with NumPyro/NUTS in BOTH the
+target SNR, inject it via JaxGB on the A/E/T TDI channels with a fixed
+LISA-shaped effective noise PSD, and infer (f0, fdot, A, phi0) with NumPyro/NUTS in BOTH the
 frequency-domain Whittle likelihood and the WDM-domain likelihood (the library's
-``forward_wdm_band`` sub-band code).  The goal is to show the two domains give
-the same posterior (small freq-vs-WDM JSD) with reliable convergence on every
-seed.
+``forward_wdm_band`` sub-band code).  Compare the two posteriors using marginal JSD
+and check convergence for each seed. See README.md for the template and
+noise conventions.
 
 Sampling choices that make it robust:
 
@@ -310,7 +310,7 @@ def _wdm_kwargs(grid: dict, bands: dict) -> dict:
 
 
 def _psd_full(grid: dict) -> np.ndarray:
-    """Per-channel one-sided LISA TDI PSD on the full rFFT grid: ``(n_chan, n_freqs)``
+    """Per-channel one-sided effective PSD on the full rFFT grid: ``(n_chan, n_freqs)``
     (A and E share a model; T differs)."""
     freqs = np.fft.rfftfreq(grid["n_total"], grid["dt"])
     return np.stack([np.maximum(noise_tdi15_psd(ch, freqs), 1e-60) for ch in CHANNELS])
@@ -330,17 +330,21 @@ def _draw_noise_rfft(psd_full, *, rng, df, dt):
 
 
 def _analytic_wdm_variance(grid, bands, psd_full):
-    """N * S_c(f_m) / (2 dt) at each WDM channel center, per channel."""
-    nf = bands["nf"]
-    freq_grid = np.linspace(0.0, 0.5 / grid["dt"], nf + 1)
-    centers = freq_grid[bands["band_start"]:bands["band_stop"]]
-    full_freqs = np.fft.rfftfreq(grid["n_total"], grid["dt"])
-    out = []
-    for psd_ch in psd_full:
-        psd_centers = np.interp(centers, full_freqs, psd_ch)
-        var_per_channel = grid["n_total"] * psd_centers / (2.0 * grid["dt"])
-        out.append(np.broadcast_to(var_per_channel[None, :], (NT, centers.size)).copy())
-    return np.stack(out)
+    """Interior Meyer Whittle variances, evaluated at exact channel centres.
+
+    The compact transform uses physical m labels, so every coefficient here
+    must be interior. Reject a patch that reaches either edge instead of
+    including structural zeros as observations.
+    """
+    first, stop = bands["band_start"], bands["band_stop"]
+    if not 1 <= first < stop <= bands["nf"]:
+        raise ValueError("The LISA likelihood requires an interior WDM band.")
+    # Grid spacing is NT/2 Fourier bins. No interpolation is needed.
+    centers = np.arange(first, stop) * (NT // 2)
+    variance = psd_full[:, centers] / (2.0 * grid["dt"])
+    if not np.all(np.isfinite(variance) & (variance > 0)):
+        raise ValueError("All interior pixel variances must be positive and finite.")
+    return np.broadcast_to(variance[:, None, :], (len(variance), NT, len(centers)))
 
 
 def build_band(grid: dict, truth: dict, seed: int, jgb) -> dict:
@@ -365,9 +369,9 @@ def build_band(grid: dict, truth: dict, seed: int, jgb) -> dict:
     wdm_kwargs = _wdm_kwargs(grid, bands)
     f_lo_k, f_hi_k = bands["kmin_rfft"], bands["kmax_rfft"]
 
+    wdm_var = _analytic_wdm_variance(grid, bands, psd_full)
     wdm_data = np.stack([_wdm_transform(data_rfft[c, f_lo_k:f_hi_k], wdm_kwargs)
                          for c in range(data_rfft.shape[0])])
-    wdm_var = _analytic_wdm_variance(grid, bands, psd_full)
 
     common = {
         "f0_ref": f0_ref,
@@ -429,7 +433,10 @@ def _quad_templates(band, f0, fdot):
 
 
 def domain_loglike(band, f0, fdot, g_c, g_s):
-    """Whittle log-likelihood summed over channels, bilinear amplitude/phase."""
+    """Whittle log likelihood up to constants for this fixed PSD and patch.
+
+    A noise-parameter fit would also require the covariance determinant.
+    """
     import jax.numpy as jnp
 
     t0, t90 = _quad_templates(band, f0, fdot)
@@ -550,7 +557,7 @@ def _transform_marginal(name: str, label: str, col: np.ndarray, t: float):
 
 
 def _marginal_samples(samples: dict, truth: dict) -> dict[str, list]:
-    """Per-label transformed posterior samples (thinned) for exact JSD."""
+    """Per-label transformed posterior samples (thinned) for KDE JSD."""
     out = {}
     for name, label in zip(POSTERIOR_VARS, POSTERIOR_LABELS):
         col, _ = _transform_marginal(name, label, samples[name], truth[name])
@@ -604,7 +611,7 @@ def run_one_seed(seed: int, *, grid: dict, jgb) -> dict:
         mcmc = run_domain(bands[domain], seed + 10)
         samples = _samples(mcmc)
         results[domain] = _summarize(domain, samples, truth)
-        results["samples"][domain] = _marginal_samples(samples, truth)  # for exact JSD
+        results["samples"][domain] = _marginal_samples(samples, truth)  # for KDE JSD
         results["diagnostics"][domain] = diag = _diagnostics(mcmc)
         worst = max(diag["rhat"].values())
         print(f"  [{domain}] {time.perf_counter() - t0:.1f}s  max R-hat={worst:.3f}  "

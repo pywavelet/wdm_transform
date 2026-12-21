@@ -4,13 +4,13 @@ This module holds the pieces that are reused across the runner
 (`lisa_study.py`) and the aggregation script (`collect_all_results.py`):
 
 * run-directory / output-path conventions,
-* the stationary TDI-1.5 instrument-noise PSD model,
+* the stationary effective PSD for the A/E/T example,
 * a physically-normalised rFFT noise draw,
 * injection (de)serialisation, and
 * small posterior-rank diagnostics used to build PP plots.
 
 The galactic confusion foreground has been removed; the only stochastic
-component is stationary instrument noise.
+component is stationary Gaussian noise.
 """
 from __future__ import annotations
 
@@ -157,7 +157,11 @@ def tdi15_factor(f, L: float = L_LISA):
 
 
 def noise_tdi15_psd(channel: int, f, L: float = L_LISA):
-    """Stationary TDI-1.5 instrument-noise PSD for channel 0=A, 1=E, 2=T."""
+    """Effective simulation PSD for channels 0=A, 1=E, 2=T.
+
+    The historical example multiplies the reduced spectra by 4 x sin(x).
+    The TDI-1.5 power transfer would square this factor (see README).
+    """
     f_arr = np.asarray(f, dtype=float)
     out = np.zeros_like(f_arr, dtype=float)
     pos = f_arr > 0.0
