@@ -1,5 +1,6 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below."
+message: "Please cite the version of wdm-transform you used."
+type: software
 authors:
   - family-names: "Vajpeyi"
     given-names: "Avi"
@@ -16,8 +17,13 @@ authors:
   - family-names: "Speri"
     given-names: "Lorenzo"
     affiliation: "European Space Agency (ESA), European Space Research and Technology Centre (ESTEC), Keplerlaan 1, 2201 AZ Noordwijk, the Netherlands; Leiden Observatory, Leiden University, P.O. Box 9513, 2300 RA Leiden, the Netherlands"
-title: "wdm_transform"
-version: "0.5.0" 
-doi: "10.5281/zenodo.20740880"
-date-released: "2026-06-18" 
-url: "https://github.com/pywavelet/wdm_transform"
+title: "wdm-transform"
+version: "1.0.0"
+date-released: "2026-12-21"
+license: MIT
+repository-code: "https://github.com/pywavelet/wdm_transform"
+url: "https://github.com/pywavelet/wdm_transform/releases/tag/v1.0.0"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.20740880"
+    description: "Zenodo concept DOI for all archived versions"

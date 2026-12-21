@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wdm-transform"
 dynamic = ["version"]
-description = "Object-oriented WDM transforms for sampled one-dimensional signals."
+description = "Orthonormal Wilson-Daubechies-Meyer transforms for NumPy and JAX."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["wdm", "wavelets", "signal-processing", "time-series"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
