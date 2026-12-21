@@ -108,6 +108,20 @@ def test_direct_projection_and_synthesis(nt, nf, a, backend_name):
     )
 
 
+@pytest.mark.parametrize("a", [np.float16(0.1), np.float32(0.1)])
+def test_low_precision_rolloff_preserves_orthonormality(a, backend_name):
+    x = np.random.default_rng(0).normal(size=128)
+    kw = dict(dt=1.0, a=a, d=1, backend=backend_name)
+    w = transforms.from_time_to_wdm(x, nt=16, nf=8, **kw)
+    g = atoms(16, 8, float(a))
+    expected = g.conj() @ np.fft.fft(x, norm="ortho")
+    np.testing.assert_allclose(w[0], expected, atol=TOL, rtol=0)
+    np.testing.assert_allclose(np.linalg.norm(w), np.linalg.norm(x), atol=TOL, rtol=0)
+    np.testing.assert_allclose(
+        transforms.from_wdm_to_time(w, **kw)[0], x, atol=TOL, rtol=0
+    )
+
+
 @pytest.mark.parametrize("start,stop", [(0, 3), (30, 33), (0, 33), (32, 33)])
 def test_compact_edges(start, stop, backend_name):
     opts = dict(

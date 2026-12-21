@@ -11,8 +11,9 @@ forward compatibility.
 
 Key references
 --------------
-* Necula, Klimenko & Mitselmakher, CQG 29 (2012) 155009
-* Cornish, arXiv:2011.09494
+* Necula, Klimenko & Mitselmakher, J. Phys. Conf. Ser. 363, 012032 (2012).
+  https://doi.org/10.1088/1742-6596/363/1/012032
+* Cornish, Phys. Rev. D 102, 124038 (2020). https://arxiv.org/abs/2009.00043
 """
 
 from __future__ import annotations
@@ -91,6 +92,9 @@ def phi_unit(backend: Backend, f: Any, a: float, d: float) -> Any:
     """
     validate_window_order(d)
     xp = backend.xp
+    # Form the complementary taper widths at the same precision as the grid.
+    # Otherwise a float16/32 scalar rounds B before the window is evaluated.
+    a = xp.asarray(a, dtype=xp.float64)
     b = 1.0 - 2.0 * a
     frequencies = xp.asarray(f, dtype=float)
     abs_f = xp.abs(frequencies)
