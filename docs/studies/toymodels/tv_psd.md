@@ -338,6 +338,9 @@ Summary of findings:
 This section is generated from the script's `print()` output.
 
 <!-- BEGIN GENERATED RUN LOG -->
+_Archived output from before the packed Meyer revision. Rerun the script to
+refresh these values and plots for the current convention._
+
 ```text
 Adjusted WDM tiling from nt=24 to nt=32 so that n_total=2048 factors into an even (nt, nf)=(32, 64) grid.
 Largest off-diagonal absolute correlation: 0.494

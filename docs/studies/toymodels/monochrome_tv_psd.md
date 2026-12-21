@@ -170,6 +170,9 @@ misspecifies the noise structure — the Gibbs comparison shows the cost.
 This section is generated from the script's `print()` output.
 
 <!-- BEGIN GENERATED RUN LOG -->
+_Archived output from before the packed Meyer revision. Rerun the script to
+refresh these values and plots for the current convention._
+
 ```text
 Signal RMS:  2.1213
 Noise RMS:   1.1949

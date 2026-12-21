@@ -107,6 +107,8 @@ def random_signal_from_psd(
     freqs = np.fft.rfftfreq(n, d=dt)
     white = rng.normal(size=len(freqs)) + 1j * rng.normal(size=len(freqs))
     shaped = np.sqrt(psd_func(freqs)) * white / np.sqrt(2.0)
+    # DC and Nyquist are real, with the full variance of a Fourier bin.
+    shaped[[0, -1]] = np.sqrt(2) * shaped[[0, -1]].real
     return np.fft.irfft(shaped, n=n)
 
 
@@ -244,7 +246,7 @@ def run_wdm_nuts(
             dt=dt,
             backend="jax",
         )
-        trial_subset = trial_wdm[j_keep_time_bins][:, j_keep_channels]
+        trial_subset = trial_wdm[0, j_keep_time_bins][:, j_keep_channels]
         numpyro.sample(
             "obs",
             dist.Normal(trial_subset, sigma * jnp.sqrt(j_variance)),
@@ -340,9 +342,9 @@ clean_wdm = clean_series.to_wdm(nt=nt)
 gapped_wdm = gapped_series.to_wdm(nt=nt)
 gapped_clean_wdm = gapped_clean_series.to_wdm(nt=nt)
 
-clean_coeffs = np.asarray(clean_wdm.coeffs)
-gapped_coeffs = np.asarray(gapped_wdm.coeffs)
-gap_effect = np.abs(clean_coeffs - np.asarray(gapped_clean_wdm.coeffs))
+clean_coeffs = np.asarray(clean_wdm.grid[0])
+gapped_coeffs = np.asarray(gapped_wdm.grid[0])
+gap_effect = np.abs(clean_coeffs - np.asarray(gapped_clean_wdm.grid[0]))
 
 freq_rfft = np.fft.rfftfreq(n_total, d=dt)
 noise_psd_rfft = stationary_noise_psd(freq_rfft)
@@ -353,10 +355,11 @@ observed_values = gapped_data[obs_indices]
 obs_covariance = full_covariance[np.ix_(obs_indices, obs_indices)]
 obs_whitener = whiten_operator(obs_covariance)
 
-dominant_channel = int(np.argmax(np.sum(clean_coeffs**2, axis=0)))
+# Physical interior channels have the same indices in packed and grid form.
+dominant_channel = 1 + int(np.argmax(np.sum(clean_coeffs[:, 1:-1]**2, axis=0)))
 selected_channels = np.arange(
-    max(0, dominant_channel - 2),
-    min(clean_wdm.nf, dominant_channel + 2) + 1,
+    max(1, dominant_channel - 2),
+    min(clean_wdm.nf - 1, dominant_channel + 2) + 1,
 )
 
 excluded_mask = np.zeros(nt, dtype=bool)
@@ -424,11 +427,11 @@ axes[0].set_ylabel("Amplitude")
 axes[0].legend(frameon=False, loc="upper right")
 
 axes[1].plot(
-    freqs[positive], np.abs(np.asarray(full_fft.data))[positive], label="full data"
+    freqs[positive], np.abs(np.asarray(full_fft.data))[0, positive], label="full data"
 )
 axes[1].plot(
     freqs[positive],
-    np.abs(np.asarray(gapped_fft.data))[positive],
+    np.abs(np.asarray(gapped_fft.data))[0, positive],
     label="zero-filled gapped data",
 )
 axes[1].set_xlim(0.0, 0.5 / dt)
@@ -483,7 +486,7 @@ noise_realizations = np.stack(
                 dt=dt,
             )
             .to_wdm(nt=nt)
-            .coeffs
+            .coeffs[0]
         )
         for _ in range(128)
     ]
@@ -493,7 +496,7 @@ wdm_variance = noise_realizations.var(axis=0) + 1e-8
 exact_time_samples = run_exact_masked_time_nuts(seed=0)
 fft_samples = run_gap_ignorant_fft_nuts(seed=1)
 wdm_samples = run_wdm_nuts(
-    gapped_coeffs,
+    np.asarray(gapped_wdm.coeffs[0]),
     wdm_variance,
     kept_time_bins,
     selected_channels,

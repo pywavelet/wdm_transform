@@ -27,20 +27,21 @@ looks in each basis and how closely the inferred sinusoid parameters agree.
 
 ## Problem setup
 
-We use `N = nt * nf = 1024` samples, a cadence of `dt = 0.1 s`, and a
+We use `N = nt * nf = 8000` samples, a cadence of `dt = 0.1 s`, and a
 sinusoid whose frequency lands near one WDM channel center.
 
 The transform shape is controlled by two integers:
 
 - `nt`: the number of WDM time bins
-- `nf`: the number of interior frequency channels
+- `nf`: the number of frequency intervals
 
 Their product `N = nt * nf` is the total number of time samples. For this
-study, `nt = 32` and `nf = 32`, so the WDM coefficients live on a
-`(32, 33)` grid. The extra column comes from the two edge channels
-(`m = 0` and `m = nf`) in the Wilson-style packing.
+study, `nt = 32` and `nf = 250`. The packed batch has shape `(1, 32, 250)`.
+Column zero stores DC and Nyquist in alternating rows, both at even physical
+times. The physical grid `wdm.grid[0]` has shape `(32, 251)` with zeros at
+odd times on both edges.
 
-The "dominant channel" is the WDM frequency bin that contains the largest
+The "dominant channel" is the interior WDM frequency bin that contains the largest
 share of the sinusoid's coefficient energy. Later, we use that channel as a
 compact 1D summary of where the sinusoidal signal mostly lives in the WDM
 representation.
@@ -57,31 +58,11 @@ Each WDM coefficient answers the question:
 
 "How much does the data look like this specific time-frequency atom?"
 
-That interpretation only works cleanly if different atoms are nearly
-orthogonal. If two different atoms overlap strongly, then one coefficient no
-longer means "one localized feature" by itself, because neighboring
-coefficients would be mixing the same content.
-
-The two overlap maps below check that property in two directions:
-
-- Left: fix one frequency channel `m` and compare atoms at different times
-- Right: fix one time index `n` and compare atoms at different frequencies
-
-A bright diagonal with dark off-diagonal entries means the basis is behaving
-the way we want: each atom mostly overlaps with itself and not with the
-others. That is why these plots matter. They justify reading the WDM grid as
-a meaningful time-frequency decomposition rather than just a generic linear
-change of coordinates.
+The basis is orthonormal. These checks evaluate the Gram matrix along
+one interior channel and one even time row. Both should give the identity
+to numerical precision. Colored noise can still correlate the coefficients.
 
 ![Basis overlap checks](outdir_monochrome_stationary_psd/basis_overlap_checks.png)
-
-In this example the overlaps are essentially diagonal, which is exactly what
-we want. That means:
-
-- moving the atom in time produces a different basis element
-- moving the atom in frequency also produces a different basis element
-- large WDM coefficients can be interpreted as localized signal content
-  instead of leakage from many strongly correlated atoms
 
 ## Reconstruction checks
 
@@ -118,14 +99,10 @@ A standard spectrogram gives a familiar comparison point for the same data.
 
 ## Energy and SNR comparisons
 
-Parseval's identity makes the time-domain and FFT-domain energies match
-exactly under the package conventions. The WDM energy tracks the same
-quantity closely, up to the transform's floating-point roundoff.
-
-The next printout is a compact "same information in different coordinates"
-check. If the transform is close to unitary, the signal and noise norms
-should agree across the time, FFT, and WDM representations, modulo numerical
-precision.
+For either realization, the script compares the time-domain energy
+`sum(x**2)`, the FFT energy `sum(abs(fft(x))**2) / N` and the packed Meyer
+energy `sum(w**2)`. Parseval's identity and orthonormality make these equal
+up to floating-point roundoff.
 
 ## Frequency reconstruction cross-check
 
@@ -157,10 +134,9 @@ The inference comparison works as follows:
   coefficients and compare it to the observed WDM coefficients in the
   dominant channel.
 
-The WDM likelihood here is still an approximation: we use only one dominant
-channel and a diagonal estimate of the noise covariance in that channel. That
-makes the example fast and interpretable while still being close enough to
-the FFT result to compare posteriors meaningfully.
+This WDM likelihood uses a diagonal approximation within one interior
+channel. Discarding the other channels can lose signal information, and
+the retained coordinates need not be statistically independent.
 
 We use broad uniform priors:
 
@@ -173,15 +149,10 @@ keeps the WDM likelihood differentiable and compatible with JAX-based NUTS.
 That is why this section uses the lower-level transform function rather than
 the higher-level `TimeSeries.to_wdm()` method inside the model definition.
 
-The diagonal panels show the 1D marginals and the lower triangle shows
-pairwise projections. In this setup the FFT and WDM posteriors land nearly on
-top of each other.
-
-When the two colored contour families overlap closely, it means the WDM
-approximation is not noticeably biasing the recovered sinusoid parameters for
-this example. Large shifts or very different widths would indicate that the
-WDM-domain likelihood is throwing away too much information or mis-modelling
-the noise.
+The diagonal panels show the marginal posteriors. The lower triangle
+shows pairwise projections. A single injection can illustrate differences
+between the full Fourier likelihood and a single-channel diagonal fit.
+It cannot establish absence of bias.
 
 ![Posterior comparison](outdir_monochrome_stationary_psd/posterior_comparison.png)
 
@@ -190,6 +161,9 @@ the noise.
 This section is generated from the script's `print()` output.
 
 <!-- BEGIN GENERATED RUN LOG -->
+_Archived output from before the packed Meyer revision. Rerun the script to
+refresh these values and plots for the current convention._
+
 ```text
 WDM shape: (32, 251)
 Dominant WDM channel: m=55

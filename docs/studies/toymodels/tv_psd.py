@@ -128,6 +128,13 @@ class PSplineConfig:
     adaptive_time_knots: bool = True
     adaptive_time_knot_smoothing: float = 1.0
     adaptive_time_knot_floor: float = 0.25
+
+    def __post_init__(self):
+        # These channel numbers index the packed interior 1, ..., nf - 1.
+        if min(self.trim_low_freq_channels, self.trim_high_freq_channels) < 1:
+            raise ValueError("This rectangular fit must exclude both edge channels.")
+
+
 def simulate_tv_arma(
     n: int,
     *,
@@ -538,7 +545,7 @@ def run_wdm_psd_mcmc(
     nt, _ = choose_valid_wdm_shape(len(data), nt)
     series = TimeSeries(data, dt=dt)
     wdm = series.to_wdm(nt=nt)
-    coeffs = np.asarray(wdm.coeffs)
+    coeffs = np.asarray(wdm.coeffs[0])
     raw_power = coeffs**2
 
     keep_time = np.arange(config.trim_time_bins, wdm.nt - config.trim_time_bins)
@@ -856,7 +863,7 @@ def monte_carlo_reference_wdm_psd(
     draws = []
     for _ in range(n_draws):
         sample = simulate_tv_arma(n_total, dgp=dgp, rng=rng)
-        coeffs = np.asarray(TimeSeries(sample, dt=dt).to_wdm(nt=nt).coeffs)
+        coeffs = np.asarray(TimeSeries(sample, dt=dt).to_wdm(nt=nt).coeffs[0])
         draws.append(coeffs[np.ix_(keep_time, keep_freq)] ** 2)
     return np.mean(draws, axis=0)
 
@@ -884,7 +891,7 @@ def estimate_vectorized_wdm_covariance(
     coeff_vectors = []
     for _ in range(n_draws):
         sample = simulate_tv_arma(n_total, dgp=dgp, rng=rng)
-        coeffs = np.asarray(TimeSeries(sample, dt=dt).to_wdm(nt=nt).coeffs)
+        coeffs = np.asarray(TimeSeries(sample, dt=dt).to_wdm(nt=nt).coeffs[0])
         coeff_vectors.append(
             coeffs[np.ix_(keep_time, keep_freq)].reshape(-1, order="C")
         )
@@ -1109,7 +1116,7 @@ smooth_error = relative_surface_error(reference_psd, results["psd_mean"])
 true_psd_error = relative_surface_error(true_pointwise_psd, results["psd_mean"])
 diagnostics = summarize_mcmc_diagnostics(results)
 
-print(f"Original WDM grid shape:         {results['wdm'].shape}")
+print(f"Packed WDM batch shape:         {results['wdm'].shape}")
 print(f"Fitted interior grid shape:      {results['power'].shape}")
 print(f"Raw trimmed-power relative err.: {raw_error:.3f}")
 print(f"Posterior mean relative error:   {smooth_error:.3f}")

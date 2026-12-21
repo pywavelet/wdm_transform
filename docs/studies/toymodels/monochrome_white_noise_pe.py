@@ -10,8 +10,8 @@ with two likelihoods:
 
 * a full FFT-domain Gaussian likelihood, using Parseval's theorem for white
   noise;
-* a diagonal WDM-domain Gaussian likelihood, with per-coefficient white-noise
-  variances calibrated by Monte Carlo through the same WDM transform.
+* an exact WDM Gaussian likelihood with variance sigma squared in every
+  packed coordinate. Monte Carlo draws provide a separate diagnostic.
 
 Both domains use NumPyro/NUTS for posterior sampling.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from wdm_transform import TimeSeries
+from wdm_transform import TimeSeries, unpack_wdm
 from wdm_transform.transforms import from_time_to_wdm
 
 STUDY_DIR = Path(__file__).resolve().parent
@@ -136,6 +136,7 @@ def run_numpyro_sampler(
     wdm_variance_j = jnp.asarray(wdm_variance, dtype=jnp.float64)
     fft_norm = float(config.n * config.sigma**2)
     wdm_log_norm = jnp.log(2.0 * jnp.pi * wdm_variance_j)
+    log_norm = config.n * jnp.log(2.0 * jnp.pi * config.sigma**2)
     nf = config.n // config.nt
 
     def model() -> None:
@@ -148,7 +149,7 @@ def run_numpyro_sampler(
 
         if domain == "freq":
             residual = data_fft_j - jnp.fft.fft(signal)
-            loglike = -0.5 * jnp.sum(jnp.abs(residual) ** 2) / fft_norm
+            loglike = -0.5 * (log_norm + jnp.sum(jnp.abs(residual) ** 2) / fft_norm)
         elif domain == "wdm":
             model_wdm = from_time_to_wdm(
                 signal,
@@ -158,7 +159,7 @@ def run_numpyro_sampler(
                 d=1.0,
                 dt=config.dt,
                 backend="jax",
-            )
+            )[0]
             residual = data_wdm_j - model_wdm
             loglike = -0.5 * jnp.sum(wdm_log_norm + residual**2 / wdm_variance_j)
         else:
@@ -252,7 +253,7 @@ def plot_data_views(
     axes[1].legend(frameon=False)
 
     im = axes[2].imshow(
-        data_wdm.T,
+        unpack_wdm(data_wdm).T,
         origin="lower",
         aspect="auto",
         interpolation="nearest",
@@ -336,7 +337,8 @@ def run(config: ToyConfig, output_dir: Path) -> None:
     truth = data["truth"]
     data_fft = np.fft.fft(data["data"])
     data_wdm = to_wdm_array(data["data"], config)
-    wdm_variance = calibrate_wdm_variance(config)
+    empirical = calibrate_wdm_variance(config)
+    wdm_variance = np.full_like(data_wdm, config.sigma**2)
 
     snr = float(np.linalg.norm(data["signal"]) / config.sigma)
     print(f"Output directory: {output_dir}")
@@ -346,7 +348,7 @@ def run(config: ToyConfig, output_dir: Path) -> None:
     )
     print(f"White-noise sigma={config.sigma:.3f}; matched-filter norm SNR={snr:.3f}")
     print(f"WDM data shape: {data_wdm.shape}")
-    print(f"Median calibrated WDM noise variance: {np.median(wdm_variance):.4e}")
+    print(f"Median simulated WDM variance: {np.median(empirical):.4e} (exact {config.sigma**2:.4e})")
 
     start = truth + np.array([0.025, -5.0e-4, 1.0e-5, 0.10])
     start[-1] = wrap_phase(start[-1])

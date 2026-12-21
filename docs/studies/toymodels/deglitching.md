@@ -36,7 +36,7 @@ many channels. That is the key structural clue we use for cleanup.
 
 The cleanup rule below is intentionally simple:
 
-1. Compute a robust per-channel scale from the coefficient magnitudes.
+1. Estimate a robust magnitude scale for each interior channel.
 2. Whiten the WDM grid by that scale.
 3. Blur the absolute whitened grid with a small Gaussian filter.
 4. Collapse the blurred grid into one score per time bin.
@@ -57,8 +57,9 @@ The panels below show the intermediate representation:
 ## Reconstruct the cleaned series
 
 We attenuate the WDM coefficients in the flagged time bins and reconstruct
-back to the time domain. This simple version applies the same time-bin mask to
-every channel.
+back to the time domain. The same time-bin mask applies to every interior
+channel. The packed edge column alternates DC and Nyquist samples and stays
+outside both the smoothing and the attenuation.
 
 ## Iterative detect-clean-reconstruct loop
 
@@ -144,6 +145,9 @@ More realistic pipelines could use:
 This section is generated from the script's `print()` output.
 
 <!-- BEGIN GENERATED RUN LOG -->
+_Archived output from before the packed Meyer revision. Rerun the script to
+refresh these values and plots for the current convention._
+
 ```text
 WDM shape: (32, 65)
 Injected glitch sample indices: [150, 180, 430, 615, 760, 905]

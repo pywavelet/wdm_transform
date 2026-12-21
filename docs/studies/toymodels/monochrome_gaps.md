@@ -25,10 +25,9 @@ it should have a better chance of tracking it than the gap-ignorant FFT treatmen
 
 ## Synthetic data with multiple gaps and stationary colored noise
 
-We use almost the same setup as the colored-noise sinusoid study, but now add
-several missing intervals and a longer total duration. This makes the
-comparison easier to interpret because the main difference is the gaps, not a
-completely different signal/noise regime.
+This example uses 2048 samples with several missing intervals. It fits
+only interior channels. Both data and trial waveforms use the same packed
+coordinates. The diagnostic plots use the physical grid.
 
 The mismatch numbers above are the key locality check:
 
@@ -75,7 +74,7 @@ beats it; it should not. The question is whether the WDM approximation lands
 nearer to that benchmark than the gap-ignorant FFT treatment while using a much more
 local nuisance model.
 
-In the current synthetic run, the WDM approximation tracks the benchmark much
+In the archived synthetic run, the WDM approximation tracks the benchmark much
 better in amplitude than the gap-ignorant FFT fit, but it
 still shows its own approximation error and needs a variance-inflation factor.
 
@@ -94,6 +93,9 @@ gap-ignorant FFT treatment is spectral leakage and amplitude bias.
 This section is generated from the script's `print()` output.
 
 <!-- BEGIN GENERATED RUN LOG -->
+_Archived output from before the packed Meyer revision. Rerun the script to
+refresh these values and plots for the current convention._
+
 ```text
 Adjusted WDM tiling from nt=48 to nt=64 so that n_total=2048 factors into an even (nt, nf)=(64, 32) grid.
 WDM shape: (64, 33)

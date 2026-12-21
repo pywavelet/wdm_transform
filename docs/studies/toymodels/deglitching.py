@@ -150,10 +150,14 @@ def detect_glitches(
     min_width: int = 2,
 ) -> dict[str, np.ndarray | float]:
     """Build the WDM-domain glitch score and corresponding soft mask."""
-    channel_scale = robust_channel_scale(coeffs)
-    whitened = np.abs(coeffs) / channel_scale[None, :]
-    score_grid = gaussian_filter(whitened, sigma=(0.7, 1.2))
-    time_score = score_grid.mean(axis=1)
+    # The packed edge column alternates DC and Nyquist, so exclude it
+    # from spatial smoothing, scale estimation and attenuation.
+    channel_scale = robust_channel_scale(coeffs[:, 1:])
+    whitened = np.zeros_like(coeffs)
+    whitened[:, 1:] = np.abs(coeffs[:, 1:]) / channel_scale[None, :]
+    score_grid = np.zeros_like(coeffs)
+    score_grid[:, 1:] = gaussian_filter(whitened[:, 1:], sigma=(0.7, 1.2))
+    time_score = score_grid[:, 1:].mean(axis=1)
 
     score_median = np.median(time_score)
     score_mad = np.median(np.abs(time_score - score_median))
@@ -188,7 +192,7 @@ def iterative_deglitch(
     history: list[dict[str, np.ndarray | float]] = []
 
     for iteration in range(n_iter):
-        coeffs = np.asarray(TimeSeries(current, dt=dt).to_wdm(nt=nt).coeffs)
+        coeffs = np.asarray(TimeSeries(current, dt=dt).to_wdm(nt=nt).coeffs[0])
         threshold_scale = 1.4 - 0.10 * iteration
         attenuation_strength = 0.45 + 0.15 * iteration
         detection = detect_glitches(coeffs, dt=dt, threshold_scale=threshold_scale)
@@ -196,7 +200,7 @@ def iterative_deglitch(
         attenuation = 1.0 - attenuation_strength * (
             np.asarray(detection["mask_soft"])[:, None] * coeff_mask
         )
-        cleaned = np.asarray(WDM(coeffs * attenuation, dt=dt).to_time_series().data)
+        cleaned = np.asarray(WDM(coeffs * attenuation, dt=dt).to_time_series().data[0])
 
         history.append(
             {
@@ -294,7 +298,7 @@ observed = reference + glitches
 reference_series = TimeSeries(reference, dt=dt)
 observed_series = TimeSeries(observed, dt=dt)
 observed_wdm = observed_series.to_wdm(nt=nt)
-coeffs = np.asarray(observed_wdm.coeffs)
+coeffs = np.asarray(observed_wdm.coeffs[0])
 
 print(f"WDM shape: {observed_wdm.shape}")
 print(f"Injected glitch sample indices: {glitch_centers.tolist()}")
@@ -360,9 +364,10 @@ axes[2].legend(frameon=False, loc="upper right")
 fig.tight_layout()
 _ = save_figure(fig, "glitch_score_breakdown")
 
-cleaned_coeffs = coeffs * attenuation
+cleaned_coeffs = coeffs.copy()
+cleaned_coeffs[:, 1:] *= attenuation
 cleaned_series = WDM(cleaned_coeffs, dt=dt).to_time_series()
-cleaned = np.asarray(cleaned_series.data)
+cleaned = np.asarray(cleaned_series.data[0])
 
 observed_mse = float(np.mean((observed - reference) ** 2))
 cleaned_mse = float(np.mean((cleaned - reference) ** 2))
@@ -506,7 +511,7 @@ _ = save_figure(fig, "welch_psd_cleanup_comparison")
 inference_current = observed.copy()
 for _ in range(2):
     inference_coeffs = np.asarray(
-        TimeSeries(inference_current, dt=dt).to_wdm(nt=nt).coeffs
+        TimeSeries(inference_current, dt=dt).to_wdm(nt=nt).coeffs[0]
     )
     inference_detection = detect_glitches(inference_coeffs, dt=dt)
     inference_coeff_mask = (np.asarray(inference_detection["whitened"]) > 2.5).astype(
@@ -516,7 +521,7 @@ for _ in range(2):
         np.asarray(inference_detection["mask_soft"])[:, None] * inference_coeff_mask
     )
     inference_current = np.asarray(
-        WDM(inference_coeffs * inference_attenuation, dt=dt).to_time_series().data
+        WDM(inference_coeffs * inference_attenuation, dt=dt).to_time_series().data[0]
     )
 
 inference_cleaned = inference_current

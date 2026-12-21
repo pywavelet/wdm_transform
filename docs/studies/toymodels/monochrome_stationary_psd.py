@@ -113,6 +113,8 @@ def random_signal_from_psd(
     freqs = np.fft.rfftfreq(n, d=dt)
     white = rng.normal(size=len(freqs)) + 1j * rng.normal(size=len(freqs))
     shaped = np.sqrt(psd_func(freqs)) * white / np.sqrt(2.0)
+    # DC and Nyquist are real, with the full variance of a Fourier bin.
+    shaped[[0, -1]] = np.sqrt(2) * shaped[[0, -1]].real
     return np.fft.irfft(shaped, n=n)
 
 
@@ -180,7 +182,9 @@ noise_wdm = noise_series.to_wdm(nt=nt)
 data_wdm = data_series.to_wdm(nt=nt)
 
 channel_centers = np.arange(signal_wdm.nf + 1) / (2.0 * signal_wdm.nf * signal_wdm.dt)
-dominant_channel = int(np.argmax(np.sum(np.asarray(signal_wdm.coeffs) ** 2, axis=0)))
+# The first packed column mixes the two edges. Fit one interior channel.
+signal_coeffs = np.asarray(signal_wdm.coeffs[0])
+dominant_channel = 1 + int(np.argmax(np.sum(signal_coeffs[:, 1:] ** 2, axis=0)))
 
 print(f"WDM shape: {signal_wdm.shape}")
 print(f"Dominant WDM channel: m={dominant_channel}")
@@ -188,50 +192,22 @@ print(f"Channel center near the sinusoid: {channel_centers[dominant_channel]:.5f
 
 backend = get_backend()
 dt_block = nf * dt
-normalization = nt / 2.0
-
 fixed_m = 5
-fixed_n = 7
+fixed_n = 6  # Both edge atoms are retained at even physical times.
 
-n_overlap = (
-    np.array(
-        [
-            [
-                np.vdot(
-                    np.asarray(
-                        gnmf(backend, n1, fixed_m, freqs, dt_block, nf, 1.0 / 3.0, 1.0)
-                    ),
-                    np.asarray(
-                        gnmf(backend, n2, fixed_m, freqs, dt_block, nf, 1.0 / 3.0, 1.0)
-                    ),
-                )
-                for n2 in range(nt)
-            ]
-            for n1 in range(nt)
-        ]
-    )
-    / normalization
-)
 
-m_overlap = (
-    np.array(
-        [
-            [
-                np.vdot(
-                    np.asarray(
-                        gnmf(backend, fixed_n, m1, freqs, dt_block, nf, 1.0 / 3.0, 1.0)
-                    ),
-                    np.asarray(
-                        gnmf(backend, fixed_n, m2, freqs, dt_block, nf, 1.0 / 3.0, 1.0)
-                    ),
-                )
-                for m2 in range(nf + 1)
-            ]
-            for m1 in range(nf + 1)
-        ]
-    )
-    / normalization
-)
+def overlap(cells):
+    atoms = np.stack([
+        np.asarray(gnmf(backend, n, m, freqs, dt_block, nf, 1 / 3, 1.0))
+        for n, m in cells
+    ])
+    gram = atoms.conj() @ atoms.T
+    np.testing.assert_allclose(gram, np.eye(len(atoms)), atol=1e-11)
+    return gram
+
+
+n_overlap = overlap((n, fixed_m) for n in range(nt))
+m_overlap = overlap((fixed_n, m) for m in range(nf + 1))
 
 fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 im0 = axes[0].imshow(np.abs(n_overlap), cmap="magma", aspect="auto")
@@ -268,12 +244,12 @@ axes[0].set_title("Time-domain samples")
 
 axes[1].plot(
     freqs[positive],
-    np.abs(np.asarray(signal_fft.data))[positive],
+    np.abs(np.asarray(signal_fft.data))[0, positive],
     label="|FFT(signal)|",
 )
 axes[1].plot(
     freqs[positive],
-    np.abs(np.asarray(noise_fft.data))[positive],
+    np.abs(np.asarray(noise_fft.data))[0, positive],
     alpha=0.7,
     label="|FFT(noise)|",
 )
@@ -289,7 +265,7 @@ axes[1].legend()
 axes[1].set_title("Frequency-domain magnitude")
 
 data_wdm.plot(ax=axes[2], cmap="viridis")
-axes[2].set_title("Packed WDM coefficients")
+axes[2].set_title("Physical WDM channels")
 
 fig.tight_layout()
 _ = save_figure(fig, "time_frequency_wdm_views")
@@ -331,15 +307,15 @@ signal_fft_from_wdm = signal_wdm.to_frequency_series()
 noise_fft_from_wdm = noise_wdm.to_frequency_series()
 
 signal_fft_rel_error = np.abs(
-    np.asarray(signal_fft.data)[positive]
-    - np.asarray(signal_fft_from_wdm.data)[positive]
+    np.asarray(signal_fft.data)[0, positive]
+    - np.asarray(signal_fft_from_wdm.data)[0, positive]
 )
 noise_fft_rel_error = np.abs(
-    np.asarray(noise_fft.data)[positive] - np.asarray(noise_fft_from_wdm.data)[positive]
+    np.asarray(noise_fft.data)[0, positive] - np.asarray(noise_fft_from_wdm.data)[0, positive]
 )
 
-signal_fft_scale = np.maximum(np.abs(np.asarray(signal_fft.data)[positive]), 1e-12)
-noise_fft_scale = np.maximum(np.abs(np.asarray(noise_fft.data)[positive]), 1e-12)
+signal_fft_scale = np.maximum(np.abs(np.asarray(signal_fft.data)[0, positive]), 1e-12)
+noise_fft_scale = np.maximum(np.abs(np.asarray(noise_fft.data)[0, positive]), 1e-12)
 
 print("FFT reconstruction summary")
 print(f"  signal max abs error     : {np.max(signal_fft_rel_error):.3e}")
@@ -352,11 +328,10 @@ print(
     f"  noise max relative error : {np.max(noise_fft_rel_error / noise_fft_scale):.3e}"
 )
 
-signal_coeffs = np.asarray(signal_wdm.coeffs)
-inference_channel = int(np.argmax(np.sum(signal_coeffs**2, axis=0)))
+inference_channel = dominant_channel
 jax_times = jnp.arange(n_total) * dt
 jax_psd = jnp.asarray(colored_noise_psd(freqs))
-jax_fft_data = jnp.asarray(np.asarray(data_fft.data))
+jax_fft_data = jnp.asarray(data_fft.data[0])
 observed_wdm_jax = from_time_to_wdm(
     data,
     nt=nt,
@@ -365,7 +340,7 @@ observed_wdm_jax = from_time_to_wdm(
     d=1.0,
     dt=dt,
     backend="jax",
-)
+)[0]
 
 noise_realizations = np.stack(
     [
@@ -380,7 +355,7 @@ noise_realizations = np.stack(
                 d=1.0,
                 dt=dt,
                 backend="jax",
-            )
+            )[0]
         )
         for _ in range(256)
     ]
@@ -418,7 +393,7 @@ def numpyro_wdm_model() -> None:
         d=1.0,
         dt=dt,
         backend="jax",
-    )
+    )[0]
     diff = observed_wdm_jax[:, inference_channel] - coeffs[:, inference_channel]
     variance = jnp.asarray(wdm_noise_variance[:, inference_channel])
     numpyro.factor("log_like", -0.5 * jnp.sum(diff**2 / variance))

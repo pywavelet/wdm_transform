@@ -13,8 +13,11 @@ into white Gaussian noise and samples the four parameters `(A, f, fdot, phi)`
 with two likelihoods:
 
 - a full FFT-domain likelihood, using Parseval's theorem for white noise
-- a diagonal WDM-domain likelihood, with per-coefficient noise variances
-  calibrated by Monte Carlo white-noise draws through the WDM transform
+- a full packed WDM likelihood with variance `sigma**2` in each coordinate
+
+The two log likelihoods agree, including normalization, because the Meyer
+transform is orthonormal and the simulated Gaussian noise is white.
+Monte Carlo white-noise draws check the variance independently.
 
 Both domains are sampled with NumPyro/NUTS. The WDM model calls the package's
 JAX WDM transform inside the NumPyro model, so the sampler sees a differentiable

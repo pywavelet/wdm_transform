@@ -23,9 +23,7 @@ from jax import random
 from numpyro.infer import MCMC, NUTS, init_to_value
 
 from wdm_transform import TimeSeries
-from wdm_transform.backends import get_backend
-from wdm_transform.transforms.jax_backend import _from_spectrum_to_wdm_impl
-from wdm_transform.windows import phi_window
+from wdm_transform.transforms import from_time_to_wdm
 
 if "__file__" in globals():
     NOTEBOOK_DIR = Path(__file__).resolve().parent
@@ -117,8 +115,6 @@ nf = n_total // nt
 dgp = "LS2"
 
 # True signal parameters — A must be large enough for reasonable per-pixel SNR.
-# With 8000 samples and nt=32 (nf=250), increased data per pixel improves estimation.
-# A=3.0 gives sufficient SNR for signal recovery with the larger dataset.
 A_TRUE = 3.0
 F0_TRUE = 1.5  # Hz — sits between LS2 noise peaks
 PHI_TRUE = 0.6  # rad
@@ -142,9 +138,9 @@ wdm_noise = TimeSeries(noise, dt=dt).to_wdm(nt=nt)
 
 fig, axes = plt.subplots(1, 3, figsize=(16, 4), constrained_layout=True, sharey=True)
 for ax, coeffs, title in [
-    (axes[0], np.asarray(wdm_data.coeffs), "Data  x[n,m]"),
-    (axes[1], np.asarray(wdm_signal.coeffs), "Signal  h[n,m]"),
-    (axes[2], np.asarray(wdm_noise.coeffs), "Noise  w[n,m]"),
+    (axes[0], np.asarray(wdm_data.grid[0]), "Data  x[n,m]"),
+    (axes[1], np.asarray(wdm_signal.grid[0]), "Signal  h[n,m]"),
+    (axes[2], np.asarray(wdm_noise.grid[0]), "Noise  w[n,m]"),
 ]:
     mesh = ax.pcolormesh(
         np.asarray(wdm_data.time_grid),
@@ -159,23 +155,21 @@ for ax, coeffs, title in [
 axes[0].set_ylabel("Frequency [Hz]")
 _ = save_figure(fig, "data_overview")
 
-_jax_backend = get_backend("jax")
-_win_np = phi_window(_jax_backend, nt, nf, dt, a=1.0 / 3.0, d=1.0)
-WINDOW_JAX = jnp.asarray(_win_np, dtype=jnp.complex128)
 TIMES_JAX = jnp.asarray(times, dtype=jnp.float64)
 
 
 @jax.jit
 def wdm_of_signal(A, f0, phi):
-    """WDM of A·sin(2π f0 t + φ) — JAX-differentiable, shape (nt, nf+1)."""
+    """WDM of A·sin(2π f0 t + φ) — JAX-differentiable, packed shape (nt, nf)."""
     h = A * jnp.sin(2.0 * jnp.pi * f0 * TIMES_JAX + phi)
-    spectrum = jnp.fft.fft(h.astype(jnp.complex128))
-    return _from_spectrum_to_wdm_impl(spectrum, WINDOW_JAX, nt, nf)
+    return from_time_to_wdm(
+        h, nt=nt, nf=nf, a=1 / 3, d=1, dt=dt, backend="jax"
+    )[0]
 
 
 # Sanity check: WDM of the known signal should have most energy near f0
 _h_wdm_check = np.asarray(wdm_of_signal(A_TRUE, F0_TRUE, PHI_TRUE))
-_dominant_ch = int(np.argmax(np.sum(_h_wdm_check**2, axis=0)))
+_dominant_ch = 1 + int(np.argmax(np.sum(_h_wdm_check[:, 1:]**2, axis=0)))
 print(
     f"Dominant WDM channel for signal: m={_dominant_ch} "
     f"({np.asarray(wdm_data.freq_grid)[_dominant_ch]:.3f} Hz)"
@@ -196,9 +190,7 @@ def signal_model(
     phi = numpyro.sample("phi", dist.Uniform(-jnp.pi, jnp.pi))
 
     h_wdm_full = wdm_of_signal(A, f0, phi)
-    h_trim = h_wdm_full[
-        keep_time[0] : keep_time[-1] + 1, keep_freq[0] : keep_freq[-1] + 1
-    ]
+    h_trim = h_wdm_full[jnp.ix_(jnp.asarray(keep_time), jnp.asarray(keep_freq))]
 
     log_like = -0.5 * jnp.sum(
         (d_wdm_trim - h_trim) ** 2 / S_trim + jnp.log(2.0 * jnp.pi * S_trim)
