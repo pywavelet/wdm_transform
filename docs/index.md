@@ -6,7 +6,7 @@
 [![Docs](https://github.com/pywavelet/wdm_transform/actions/workflows/docs.yml/badge.svg)](https://pywavelet.github.io/wdm_transform/)
 [![arXiv](https://img.shields.io/badge/arXiv-2606.20269-b31b1b.svg)](https://arxiv.org/abs/2606.20269)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/v1.0.0/docs/examples/wdm_walkthrough.ipynb)
 
 **A NumPy / JAX implementation of the Wilson–Daubechies–Meyer (WDM)
 time-frequency transform, with exact closed-form forward
@@ -20,7 +20,7 @@ for locally stationary inference.**
 ## Install
 
 ```bash
-pip install "wdm-transform[jax] @ git+https://github.com/pywavelet/wdm_transform.git@revision/orthonormal-packed-wdm"
+pip install "wdm-transform[jax]==1.0.0"
 ```
 
 ## Quickstart

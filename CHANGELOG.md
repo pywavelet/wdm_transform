@@ -1,4 +1,4 @@
-## Unreleased
+## v1.0.0 (2026-12-21)
 
 **Breaking change from v0.6.** The default Meyer transform preserves time-domain
 energy and returns `(batch, nt, nf)`. Column zero interleaves DC and Nyquist
@@ -7,6 +7,21 @@ and compact likelihood callers require migration. The separate Gaussian
 transform retains its original layout and normalization.
 
 [Migration guide](docs/guide/api-overview.md).
+
+### Numerical changes
+
+- NumPy and JAX use the same orthonormal Meyer atoms and the same packed FFT layout.
+- The window taper uses double precision even when the input parameter is a low-precision scalar.
+- Invalid interior noise weights now fail explicitly. Use NaN variances for intentionally masked pixels.
+- The rFFT periodogram and SNR count a real Nyquist endpoint once.
+- Time-frequency plots centre pixels on the sampled atom coordinates.
+
+### Upgrading
+
+Regenerate data and templates together, including compact bands. Recompute
+the noise weights with the new normalization. For full v0.6 arrays,
+`convert_legacy_wdm` checks the duplicated edges. If it rejects a long
+record because the old copies differ, regenerate from the original samples.
 
 ## v0.6.0 (2026-10-11)
 

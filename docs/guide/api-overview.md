@@ -61,6 +61,23 @@ same signed rescaling. For bands touching an edge, regenerate the band and
 mask structural zeros. The new `wdm_noise_variance` masks both edges by
 default. Use `window="gaussian"` for the Gaussian variance convention.
 
+For long v0.6 records, roundoff in the old Nyquist phase can make the
+two copies fail the duplicate check even if neither was edited. If conversion
+fails, regenerate the coefficients from the original samples.
+
+## Weights and endpoints in version 1.0
+
+Pass a positive, finite PSD at every interior channel to `wdm_noise_variance`.
+To exclude additional pixels, mark their **variances** with `NaN` before
+calling `wdm_inner_product`. A nonpositive weight is an error. Compiled JAX
+calls propagate invalid weights to a nonfinite score, so check inputs
+before tracing.
+
+The rFFT periodogram and matched-filter SNR helpers omit DC and count the
+real Nyquist mode once when the sample count is even. The last bin of an
+odd-length transform belongs to a conjugate pair. For the SNR, supply the
+one-sided PSD continued to Nyquist without halving its endpoint value.
+
 ::: wdm_transform.layout.pack_wdm
 
 ::: wdm_transform.layout.unpack_wdm

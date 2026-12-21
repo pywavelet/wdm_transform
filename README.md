@@ -7,7 +7,7 @@
 [![Docs](https://github.com/pywavelet/wdm_transform/actions/workflows/docs.yml/badge.svg)](https://pywavelet.github.io/wdm_transform/)
 [![arXiv](https://img.shields.io/badge/arXiv-2606.20269-b31b1b.svg)](https://arxiv.org/abs/2606.20269)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/v1.0.0/docs/examples/wdm_walkthrough.ipynb)
 
 `wdm-transform` provides Wilson-Daubechies-Meyer (WDM) transforms and an opt-in
 orthogonalized modified-Gaussian Wilson (WDG) window for sampled one-dimensional
@@ -18,7 +18,7 @@ energy and returns `(batch, nt, nf)`. Column zero interleaves DC and Nyquist
 from even time bins. Use `wdm.grid` for plotting. Old arrays, cached variances
 and compact likelihood callers require migration. The separate Gaussian
 transform retains its original layout and normalization.
-[Migration and layout](docs/guide/api-overview.md).
+[Migration and layout](https://github.com/pywavelet/wdm_transform/blob/v1.0.0/docs/guide/api-overview.md).
 
 ![wdm-transform demo](https://raw.githubusercontent.com/pywavelet/wdm_transform/main/docs/_static/demo.gif)
 
@@ -47,7 +47,7 @@ gaussian = ts.to_wdm(nt=256, window="gaussian")
 recovered = gaussian.to_time_series()  # retains the originating window
 ```
 
-Omitting `window` keeps the original Meyer defaults, `a=1/3, d=1`. Gaussian
+Omitting `window` uses the Meyer parameters, `a=1/3, d=1`. Gaussian
 uses `nu=0.5` and `support=min(16,nf)` by default; support counts half-band
 spacings retained on each side of a frequency-window center. It controls
 finite-tail reconstruction error, rather than the number of signal samples.
@@ -69,28 +69,12 @@ colored-noise covariance model. The runnable
 
 ## Installation
 
-Install this revision with
+For the version used in the paper, install the NumPy package or include JAX.
 
 ```bash
-pip install "wdm-transform[jax] @ git+https://github.com/pywavelet/wdm_transform.git@revision/orthonormal-packed-wdm"
-```
-
-The following commands install the latest released version, which may use the earlier layout.
-
-```bash
-pip install wdm-transform
-```
-
-Optional JAX support:
-
-```bash
-pip install "wdm-transform[jax]"
-```
-
-If you prefer `uv`:
-
-```bash
-uv add wdm-transform
+pip install wdm-transform==1.0.0
+# With JAX
+pip install "wdm-transform[jax]==1.0.0"
 ```
 
 Useful repository commands from the project root:
@@ -130,4 +114,4 @@ uv run python docs/examples/generate_benchmark_plot.py --backends numpy jax
 Documentation and source live at:
 
 - <https://github.com/pywavelet/wdm_transform>
-- <https://github.com/pywavelet/wdm_transform/tree/main/docs>
+- <https://github.com/pywavelet/wdm_transform/tree/v1.0.0/docs>

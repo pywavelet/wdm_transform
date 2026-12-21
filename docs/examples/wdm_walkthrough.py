@@ -12,7 +12,7 @@
 # %% [markdown]
 # # WDM Walkthrough
 #
-# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
+# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/v1.0.0/docs/examples/wdm_walkthrough.ipynb)
 #
 # This notebook provides a quick walkthrough of the WDM transform API. It demonstrates how to
 #
@@ -39,7 +39,7 @@ if "google.colab" in sys.modules:
             "pip",
             "install",
             "-q",
-            "git+https://github.com/pywavelet/wdm_transform.git@7c5a44f02e75cbbc963900943214e9b94bf69561",
+            "wdm-transform==1.0.0",
         ],
         check=True,
     )
