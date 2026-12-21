@@ -17,6 +17,7 @@ Key references
 
 from __future__ import annotations
 
+from numbers import Integral
 from typing import Any
 
 import numpy as np
@@ -31,9 +32,9 @@ def validate_window_params(a: float, d: float) -> None:
 
 
 def validate_transform_shape(nt: int, nf: int) -> None:
-    """Raise if ``nt`` or ``nf`` are not both even."""
-    if nt % 2 != 0 or nf % 2 != 0:
-        raise ValueError("nt and nf must both be even.")
+    """Require positive even integer dimensions for the FFT kernels."""
+    if any(not isinstance(k, Integral) or k < 2 or k % 2 for k in (nt, nf)):
+        raise ValueError("nt and nf must both be even positive integers.")
 
 
 def validate_window_parameter(a: float) -> None:
@@ -65,7 +66,7 @@ def cnm(backend: Backend, n: Any, m: Any) -> Any:
     This equals 1 when n+m is even and exp(iπ/2) = i when n+m is odd.
     """
     xp = backend.xp
-    return xp.exp((1j * xp.pi / 4.0) * (1.0 - (-1) ** (n + m)))
+    return xp.where((n + m) % 2 == 0, 1.0, 1j)
 
 
 def phi_unit(backend: Backend, f: Any, a: float, d: float) -> Any:
@@ -98,10 +99,12 @@ def phi_unit(backend: Backend, f: Any, a: float, d: float) -> Any:
     return xp.where(abs_f > a + b, 0.0, inner)
 
 
-def phi_window(backend: Backend, nt: int, nf: int, dt: float, a: float, d: float) -> Any:
-    r"""Build the length-``nt`` phi-window used by the forward and inverse WDM transforms.
+def phi_window(
+    backend: Backend, nt: int, nf: int, dt: float, a: float, d: float
+) -> Any:
+    r"""Build the length-``nt`` Meyer window used for analysis and synthesis.
 
-    The window follows manuscript Eq. ``\ref{eq:phi_discrete}``: it is
+    The window is
     evaluated on the length-``nt`` FFT frequency-index grid and scaled by
     ``sqrt(2 / nt)``.
 
@@ -155,7 +158,7 @@ def gnmf(
     dt_block : float
         Duration of one WDM time bin (= nf · dt).
     nf : int
-        Total number of interior frequency channels.
+        Number of frequency intervals.
     a, d : float
         Window parameters (d is reserved/unused).
     """
@@ -167,23 +170,23 @@ def gnmf(
     def _phi(u: Any) -> Any:
         return phi_unit(backend, u, a, d) * scale
 
-    if m == 0:
-        return (
-            xp.exp(-4j * xp.pi * n * freqs * dt_block)
-            * _phi(freqs / df)
-            / xp.sqrt(2.0)
+    phase = xp.exp(-2j * xp.pi * n * freqs * dt_block)
+    if m == 0 or m == nf:
+        # Coincident positive/negative lobes on the periodic DFT grid.
+        edge = (
+            _phi(freqs / df)
+            if m == 0
+            else (_phi(freqs / df + nf) + _phi(freqs / df - nf))
         )
-    if m == nf:
-        return (
-            (_phi(freqs / df + m) + _phi(freqs / df - m))
-            * xp.exp(-4j * xp.pi * n * freqs * dt_block)
-            / xp.sqrt(2.0)
-        )
+        return phase * edge * ((n + m) % 2 == 0)
+
+    # The global alternating sign cancels the frequency shift when the
+    # fast transform is evaluated in a channel-centred FFT frame.
+    c = cnm(backend, n, m)
+    sign = xp.where((n * m) % 2 == 0, 1.0, -1.0)
     return (
-        (
-            xp.conjugate(cnm(backend, n, m)) * _phi(freqs / df + m)
-            + cnm(backend, n, m) * _phi(freqs / df - m)
-        )
-        * xp.exp(-2j * xp.pi * n * freqs * dt_block)
+        phase
+        * sign
+        * (xp.conjugate(c) * _phi(freqs / df + m) + c * _phi(freqs / df - m))
         / xp.sqrt(2.0)
     )

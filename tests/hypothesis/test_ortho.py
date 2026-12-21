@@ -62,13 +62,9 @@ JAX_BACKEND = load_jax_backend()
 backend_gen = st.just(NUMPY_BACKEND) #| st.just(JAX_BACKEND)
 
 def ortho_condition(Nf, Nt, n1, n2, m1, m2):
-    if m1 == m2:
-        if m1 in (0, Nf):
-            if n1 == n2 or abs(n1 - n2) == (Nt / 2):
-                return 0.5
-        elif n1 == n2:
-            return 1
-    return 0
+    if n1 != n2 or m1 != m2:
+        return 0
+    return int(m1 not in (0, Nf) or (n1 + m1) % 2 == 0)
 
 
 @given(one_n_two_ms(min=100), pos_real, shape_param_a, shape_param_d, backend_gen)
@@ -182,6 +178,8 @@ def test_normalization():
     assert comp(16, 12, 0, 1) == snapshot("1.0000000000 True")
     assert comp(18, 12, 0, 1) == snapshot("1.0000000000 True")
 
-    # norm at edge channels is 0.5
-    assert comp(10, 10, 0, 0, 0.5) == snapshot("0.5000000000 True")
-    assert comp(10, 10, 0, 10, 0.5) == snapshot("0.5000000000 True")
+    # Unit norm at retained edge cells, exact zeros at unused positions.
+    assert comp(10, 10, 0, 0) == snapshot("1.0000000000 True")
+    assert comp(10, 10, 0, 10) == snapshot("1.0000000000 True")
+    assert comp(10, 10, 1, 0, 0) == snapshot("0.0000000000 True")
+    assert comp(10, 10, 1, 10, 0) == snapshot("0.0000000000 True")

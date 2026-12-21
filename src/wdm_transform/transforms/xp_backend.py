@@ -1,47 +1,19 @@
-"""NumPy / CuPy implementation of the WDM forward, inverse, and frequency-domain transforms.
+"""Orthonormal Meyer analysis and synthesis for NumPy, CuPy and JAX.
 
-All three kernels share the same backend-agnostic style: they accept a
-``Backend`` object whose ``.xp`` and ``.fft`` attributes supply the array
-namespace and FFT routines respectively.  This file is used for both the
-``"numpy"`` and ``"cupy"`` backends.
+The kernels use a unitary DFT internally. The public Fourier arrays retain
+the ordinary (unnormalised forward) FFT convention. With N = nt * nf,
+the real coefficients preserve time-domain energy. Equivalently the unit
+Fourier atoms are sqrt(2/nt) times the unit-height-window atoms and the
+coefficients are the projections of FFT(x)/sqrt(N) onto those atoms.
 
-Mathematical background
------------------------
-The WDM (Wilson-Daubechies-Meyer) transform decomposes a discrete signal
-x[k] of length N = nt * nf into a 2-D grid of real coefficients W[n, m]
-where n indexes time bins (0 ≤ n < nt) and m indexes frequency channels
-(0 ≤ m ≤ nf).
-
-The signal is expressed as a superposition of Gabor-like atoms g_{n,m}(f):
-
-    X(f) = Σ_{n,m} W[n,m] · g_{n,m}(f)
-
-Each atom is a frequency-shifted, time-shifted copy of a cosine-tapered
-window Φ (see ``windows.phi_unit``), with a phase factor C_{n,m} that
-ensures the coefficients are real-valued.
-
-The forward transform projects the signal onto these atoms; the inverse
-reconstructs the signal from the coefficients.  Both exploit the fact
-that the phi-window is compactly supported in frequency, so each
-sub-band only touches a length-``nt`` slice of the full spectrum.
-
-Coefficient layout
-------------------
-The coefficient matrix ``W`` is returned canonically with shape
-``(batch, nt, nf + 1)`` and all real entries. Public entry points still
-accept legacy unbatched inputs and normalize them to a singleton leading
-batch axis.
-
-* ``W[..., 0]``       — DC edge channel     (m = 0)
-* ``W[..., 1:nf]``    — interior channels   (m = 1 … nf−1)
-* ``W[..., nf]``      — Nyquist edge channel (m = nf)
-
-There are nt time bins and nf + 1 frequency channels, giving
-nt · (nf + 1) total coefficients for a signal of length N = nt · nf.
+Packed shape is (batch, nt, nf). Column 0 holds DC at rows 2*k and
+Nyquist at rows 2*k+1, both at physical time 2*k. Columns 1 through nf-1
+are the corresponding interior channels. Physical edge rows 2*k+1 vanish.
 """
 
 from __future__ import annotations
 
+from math import sqrt
 from typing import Any
 
 from ..backends import Backend
@@ -49,436 +21,150 @@ from ..windows import (
     cnm,
     phi_window,
     validate_transform_shape,
-    validate_window_order,
-    validate_window_parameter,
+    validate_window_params,
 )
 
 
-def _project_to_real_signal_spectrum(spectrum: Any, backend: Backend) -> Any:
-    """Return the discrete Fourier coefficients of ``real(ifft(spectrum))``."""
-    xp = backend.xp
-    n_total = int(spectrum.shape[-1])
-    mirror = (-xp.arange(n_total)) % n_total
-    return 0.5 * (spectrum + xp.conjugate(spectrum[..., mirror]))
+def _edge_analysis(samples: Any, window: Any, backend: Backend) -> Any:
+    """Analyse either edge, sampled outwards from its centre.
+
+    For n = 2*k, exp(2πi n l/nt) has period nt/2 in l. Add the reflected
+    half by taking twice the real part, counting the centre just once.
+    """
+    half = window.shape[0] // 2
+    weighted = samples * window[:half]
+    values = backend.fft.ifft(weighted, axis=-1).real
+    return (2 * half) * values - weighted[..., :1].real
 
 
-def _compute_wdm_from_spectrum(
-    x_fft: Any,
-    *,
-    nt: int,
-    nf: int,
-    window: Any,
-    backend: Backend,
+def _interior_analysis(
+    spectrum: Any, first_m: int, window: Any, backend: Backend
 ) -> Any:
-    """Project a full Fourier-domain signal onto the WDM basis."""
+    """Analyse consecutive channels from their contiguous Fourier support."""
     xp = backend.xp
-    n_total = nt * nf
-    coeffs = xp.zeros((nt, nf + 1), dtype=xp.float64)
+    nt = window.shape[0]
     half = nt // 2
-    narr = xp.arange(nt)
-
-    # Eq. \ref{eq:wn0}: DC edge channel.
-    block = x_fft[1:half] * window[1:half]
-    larr = xp.arange(1, half)
-    coeffs[:, 0] = xp.real(
-        xp.sum(
-            xp.exp(4j * xp.pi * larr[None, :] * narr[:, None] / nt)
-            * block[None, :],
-            axis=1,
-        )
-        + x_fft[0] * window[0] / 2.0
-    ) * xp.sqrt(2.0)
-
-    # Eq. \ref{eq:wnm_interior}: interior channels.
-    for m in range(1, nf):
-        phase = xp.conjugate(cnm(backend, narr, m))
-        block = xp.concatenate(
-            [
-                x_fft[m * half:(m + 1) * half],
-                x_fft[(m - 1) * half:m * half],
-            ]
-        )
-        xnm_time = backend.fft.ifft(block * window) * nt
-        coeffs[:, m] = ((-1) ** (m * narr)) * xp.sqrt(2.0) * xp.real(phase * xnm_time)
-
-    # Eq. \ref{eq:wnNf}: Nyquist edge channel.
-    block = x_fft[n_total // 2 - half:n_total // 2] * window[-half:]
-    larr = xp.arange(n_total // 2 - half, n_total // 2)
-    coeffs[:, nf] = xp.real(
-        xp.sum(
-            xp.exp(4j * xp.pi * larr[None, :] * narr[:, None] / nt)
-            * block[None, :],
-            axis=1,
-        )
-        + xp.conjugate(x_fft[n_total // 2]) * window[0] / 2.0
-    ) * xp.sqrt(2.0)
-
-    return coeffs
+    # Adjacent bands overlap by exactly a half-block. Put the centre at
+    # index zero. The shift exp(iπmn) cancels the atom's (-1)^(mn).
+    chunks = spectrum.reshape(*spectrum.shape[:-1], -1, half)
+    blocks = xp.concatenate((chunks[..., 1:, :], chunks[..., :-1, :]), axis=-1)
+    values = backend.fft.ifft(blocks * window, axis=-1)
+    m = xp.arange(first_m, first_m + values.shape[-2])[:, None]
+    even = (m + xp.arange(nt)) % 2 == 0
+    # Re(conj(C) * z) selects Re(z) or Im(z).
+    return (nt * sqrt(2)) * xp.where(even, values.real, values.imag)
 
 
-def _reconstruct_spectrum_from_wdm(
-    w: Any,
-    *,
-    nt: int,
-    nf: int,
-    window: Any,
-    backend: Backend,
+def _interior_synthesis(
+    coeffs: Any, first_m: int, window: Any, backend: Backend
 ) -> Any:
-    """Reconstruct the Fourier-domain signal represented by WDM coefficients."""
+    """Synthesize centred positive-frequency lobes for adjacent channels."""
     xp = backend.xp
-    n_total = nt * nf
+    n = xp.arange(window.shape[0])
+    m = xp.arange(first_m, first_m + coeffs.shape[-2])[:, None]
+    values = backend.fft.fft(coeffs * cnm(backend, n, m), axis=-1)
+    return values * (window / sqrt(2))
+
+
+def _analyse(spectrum: Any, nt: int, nf: int, window: Any, backend: Backend) -> Any:
+    """Project one-sided unitary spectra, vectorising over batch and channels."""
+    xp = backend.xp
     half = nt // 2
-    coeffs_dc = w[:, 0]
-    coeffs_nyq = w[:, nf]
-
-    xfr = xp.zeros(n_total // 2 + 1, dtype=xp.complex128)
-    narr = xp.arange(nt)
-
-    # Eq. \ref{eq:inverse_fourier}: synthesize the one-sided spectrum.
-    larr = xp.arange(half)
-    xfr[:half] += (
-        xp.sum(
-            coeffs_dc[:, None]
-            * xp.exp(-4j * xp.pi * narr[:, None] * larr[None, :] / nt),
-            axis=0,
-        )
-        * window[:half]
-        / xp.sqrt(2.0)
-    )
-
-    for m in range(1, nf):
-        # FFT trick (manuscript App. \ref{app:forward_derivation}, inverse subsection):
-        # the explicit DFT sum Σ_n C_{nm}·w[n,m]·exp(-2πi·n·l/nt) over
-        # l ∈ [(m-1)·half, (m+1)·half) factorises as
-        #     exp(-2πi·n·(m-1)·half/nt) · exp(-2πi·n·k/nt)
-        #         = (-1)^((m-1)·n) · exp(-2πi·n·k/nt),
-        # turning the sum into fft(C·w·(-1)^((m-1)n)).
-        sign = (-1) ** ((m - 1) * narr)
-        spectrum_block = backend.fft.fft(cnm(backend, narr, m) * w[:, m] * sign)
-        xfr[(m - 1) * half:(m + 1) * half] += (
-            spectrum_block
-            * xp.concatenate([window[-half:], window[:half]])
-            / xp.sqrt(2.0)
-        )
-
-    larr = xp.arange(n_total // 2 - half, n_total // 2)
-    xfr[n_total // 2 - half:n_total // 2] += (
-        xp.sum(
-            coeffs_nyq[:, None]
-            * xp.exp(-4j * xp.pi * narr[:, None] * larr[None, :] / nt),
-            axis=0,
-        )
-        * window[-half:]
-        / xp.sqrt(2.0)
-    )
-    xfr[n_total // 2] += xp.sum(coeffs_nyq) * window[0] / xp.sqrt(2.0)
-
-    return xp.concatenate([xfr, xp.conjugate(xfr[1:-1][::-1])])
+    dc = _edge_analysis(spectrum[:, :half], window, backend)
+    nyq = _edge_analysis(spectrum[:, : -half - 1 : -1].conj(), window, backend)
+    edges = xp.stack((dc, nyq), axis=-1).reshape(spectrum.shape[0], 1, nt)
+    mid = _interior_analysis(spectrum[:, :-1], 1, window, backend)
+    return xp.concatenate((edges, mid), axis=1).swapaxes(1, 2)
 
 
-def _compute_wdm_from_spectrum_batch(
-    x_fft: Any,
-    *,
-    nt: int,
-    nf: int,
-    window: Any,
-    backend: Backend,
-) -> Any:
-    """Batch wrapper around the single-series forward WDM kernel."""
+def _synthesise(coeffs: Any, a: float, d: float, dt: float, backend: Backend) -> Any:
+    """Reconstruct one-sided unitary spectra from packed coefficient batches."""
     xp = backend.xp
-    coeffs = [
-        _compute_wdm_from_spectrum(
-            x_fft[idx],
-            nt=nt,
-            nf=nf,
-            window=window,
-            backend=backend,
+    w = backend.asarray(coeffs)
+    if w.ndim not in (2, 3):
+        raise ValueError("WDM coefficients must be a two- or three-dimensional array.")
+    if xp.iscomplexobj(w):
+        raise ValueError("Meyer coefficients must be real.")
+    if w.ndim == 2:
+        w = w[None, ...]
+    nt, nf = w.shape[-2:]
+    if nf % 2:
+        raise ValueError(
+            "Expected packed Meyer coefficients with even width nf. "
+            "Convert legacy arrays or pack a structural-zero grid first."
         )
-        for idx in range(int(x_fft.shape[0]))
-    ]
-    return xp.stack(coeffs, axis=0)
+    validate_transform_shape(nt, nf)
+    validate_window_params(a, d)
+    w = w.astype(xp.float64, copy=False)
+    window = phi_window(backend, nt, nf, dt, a, d)
+    half = nt // 2
+    mid = _interior_synthesis(w[:, :, 1:].swapaxes(1, 2), 1, window, backend)
+    # Edge atoms use the full window, without the interior 1/sqrt(2).
+    edges = backend.fft.fft(w[:, :, 0].reshape(-1, half, 2), axis=1)
+    dc = edges[:, :, 0] * window[:half]
+    nyq = edges[:, :, 1] * window[half:]
+    # Every half-block receives the upper lobe of one channel and the
+    # lower lobe of the next. Nyquist itself is a separate real endpoint.
+    upper = xp.concatenate((dc[:, None, :], mid[..., :half]), axis=1)
+    lower = xp.concatenate((mid[..., half:], nyq[:, None, :]), axis=1)
+    positive = (upper + lower).reshape(w.shape[0], nt * nf // 2)
+    return xp.concatenate((positive, edges[:, :1, 1] * window[0]), axis=1)
 
 
-def _reconstruct_spectrum_from_wdm_batch(
-    w: Any,
-    *,
-    nt: int,
-    nf: int,
-    window: Any,
-    backend: Backend,
-) -> Any:
-    """Batch wrapper around the single-series inverse WDM kernel."""
-    xp = backend.xp
-    spectra = [
-        _reconstruct_spectrum_from_wdm(
-            w[idx],
-            nt=nt,
-            nf=nf,
-            window=window,
-            backend=backend,
+def _inputs(data: Any, nt: int, nf: int, backend: Backend, domain: str) -> Any:
+    validate_transform_shape(nt, nf)
+    samples = backend.asarray(data)
+    if samples.ndim not in (1, 2):
+        raise ValueError(f"Input {domain}-domain data must be one- or two-dimensional.")
+    if samples.shape[-1] != nt * nf:
+        raise ValueError(
+            f"Input length {samples.shape[-1]} must equal nt*nf={nt * nf}."
         )
-        for idx in range(int(w.shape[0]))
-    ]
-    return xp.stack(spectra, axis=0)
+    return samples[None, :] if samples.ndim == 1 else samples
 
 
 def from_time_to_wdm(
-    data: Any,
-    *,
-    nt: int,
-    nf: int,
-    a: float,
-    d: float,
-    dt: float,
-    backend: Backend,
+    data: Any, *, nt: int, nf: int, a: float, d: float, dt: float, backend: Backend
 ) -> Any:
-    r"""Compute the forward WDM transform of a time-domain signal.
-
-    Given a signal x of length N = nt * nf, this computes the real-valued
-    WDM coefficients W[n, m] by projecting the signal's FFT onto
-    frequency-localised sub-bands defined by the phi-window.
-
-    Algorithm (three stages)
-    ~~~~~~~~~~~~~~~~~~~~~~~~
-
-    **1. DC edge channel (m = 0)**
-
-    The m=0 atom has support only in the lowest ``half = nt/2`` frequency
-    bins.  The projection reduces to a DFT-like sum:
-
-        W[n, 0] = √2 Re{ Σ_l exp(4πi·l·n/nt) · X[l] · Φ[l] }
-
-    where l runs from 1 to half−1, plus a half-weight DC term at l=0.
-
-    **2. Interior channels (m = 1 … nf−1)**
-
-    Each interior atom is centred at normalised frequency m and occupies
-    a band of width nt spanning indices [(m−1)·half, (m+1)·half).  We
-    extract this length-nt block from X(f), multiply by the phi-window,
-    and take an inverse FFT to obtain a time-domain "sub-band signal".
-    The coefficient is then:
-
-        W[n, m] = √2 (-1)^(n·m) Re{ conj(C_{n,m}) · x_m[n] }
-
-    where ``x_m`` is the unnormalised inverse DFT of the windowed block.
-
-    where C_{n,m} is the phase factor that makes the result real.
-
-    **3. Nyquist edge channel (m = nf)**
-
-    Analogous to the DC channel but centred at the Nyquist frequency
-    N/2.  The sum runs over the top ``half`` bins of the spectrum.
-
-    Parameters
-    ----------
-    data : array, shape (nt * nf,) or (batch, nt * nf)
-        Real-valued time-domain samples.
-    nt : int
-        Number of WDM time bins (must be even).
-    nf : int
-        Number of WDM frequency channels (must be even).  The output
-        will have nf + 1 columns (channels m = 0 … nf).
-    a : float
-        Window roll-off parameter, in (0, 0.5).  Controls the trade-off
-        between time and frequency resolution.  Common choices are
-        1/4 (Necula/Cornish) and 1/3.
-    d : float
-        Reserved window parameter (unused, kept for API symmetry).
-    dt : float
-        Sampling interval of the input signal.
-    backend : Backend
-        Array / FFT backend.
-
-    Returns
-    -------
-    coeffs : array, shape (batch, nt, nf + 1), float64
-        Real-valued WDM coefficients.  Column m corresponds to
-        frequency channel m.
-    """
-    validate_transform_shape(nt, nf)
-    validate_window_parameter(a)
-    validate_window_order(d)
-
-    n_total = nt * nf
-    samples = backend.asarray(data, dtype=backend.xp.complex128)
-    if samples.ndim not in (1, 2):
-        raise ValueError("Input time-domain data must be one- or two-dimensional.")
-    if samples.ndim == 1:
-        samples = samples[None, :]
-    if int(samples.shape[-1]) != n_total:
-        raise ValueError(f"Input length {samples.shape[-1]} must equal nt*nf={n_total}.")
-
-    x_fft = backend.asarray(backend.fft.fft(samples, axis=-1), dtype=backend.xp.complex128)
-    window = backend.asarray(
-        phi_window(backend, nt, nf, dt, a, d),
-        dtype=backend.xp.complex128,
+    """Analyse real samples, returning packed (batch, nt, nf) coefficients."""
+    samples = _inputs(data, nt, nf, backend, "time")
+    validate_window_params(a, d)
+    if backend.xp.iscomplexobj(samples):
+        raise ValueError("Meyer time-domain samples must be real.")
+    spectrum = backend.fft.rfft(
+        samples.astype(backend.xp.float64, copy=False), axis=-1, norm="ortho"
     )
-    return _compute_wdm_from_spectrum_batch(
-        x_fft,
-        nt=nt,
-        nf=nf,
-        window=window,
-        backend=backend,
-    )
+    window = phi_window(backend, nt, nf, dt, a, d)
+    return _analyse(spectrum, nt, nf, window, backend)
 
 
 def from_freq_to_wdm(
-    data: Any,
-    *,
-    nt: int,
-    nf: int,
-    a: float,
-    d: float,
-    dt: float,
-    backend: Backend,
+    data: Any, *, nt: int, nf: int, a: float, d: float, dt: float, backend: Backend
 ) -> Any:
-    """Compute WDM coefficients from full Fourier-domain samples."""
-    validate_transform_shape(nt, nf)
-    validate_window_parameter(a)
-    validate_window_order(d)
-
-    n_total = nt * nf
-    spectrum = backend.asarray(data, dtype=backend.xp.complex128)
-    if spectrum.ndim not in (1, 2):
-        raise ValueError("Input frequency-domain data must be one- or two-dimensional.")
-    if spectrum.ndim == 1:
-        spectrum = spectrum[None, :]
-    if int(spectrum.shape[-1]) != n_total:
-        raise ValueError(f"Input length {spectrum.shape[-1]} must equal nt*nf={n_total}.")
-
-    projected = backend.asarray(
-        _project_to_real_signal_spectrum(spectrum, backend),
-        dtype=backend.xp.complex128,
-    )
-    window = backend.asarray(
-        phi_window(backend, nt, nf, dt, a, d),
-        dtype=backend.xp.complex128,
-    )
-    return _compute_wdm_from_spectrum_batch(
-        projected,
-        nt=nt,
-        nf=nf,
-        window=window,
-        backend=backend,
-    )
+    """Analyse a full FFT, projecting to the spectrum of its real inverse."""
+    samples = _inputs(data, nt, nf, backend, "frequency")
+    validate_window_params(a, d)
+    samples = samples.astype(backend.xp.complex128, copy=False)
+    size = nt * nf // 2
+    dc = samples[:, :1].real
+    positive = 0.5 * (samples[:, 1 : size + 1] + samples[:, : size - 1 : -1].conj())
+    spectrum = backend.xp.concatenate((dc, positive), axis=1) / sqrt(nt * nf)
+    window = phi_window(backend, nt, nf, dt, a, d)
+    return _analyse(spectrum, nt, nf, window, backend)
 
 
 def from_wdm_to_time(
-    coeffs: Any,
-    *,
-    a: float,
-    d: float,
-    dt: float,
-    backend: Backend,
+    coeffs: Any, *, a: float, d: float, dt: float, backend: Backend
 ) -> Any:
-    r"""Reconstruct a time-domain signal from WDM coefficients.
-
-    This inverts ``from_time_to_wdm``.  The reconstruction operates in the
-    frequency domain: each sub-band's contribution to the full spectrum
-    X(f) is computed and accumulated, then a single inverse FFT recovers
-    x(t).
-
-    Algorithm (three stages)
-    ~~~~~~~~~~~~~~~~~~~~~~~~
-
-    **1. Form modulated sub-band spectra (interior channels)**
-
-    For each channel m = 1 … nf−1, define:
-
-        X[l] += Σ_n C_{n,m} · W[n,m] · exp(-2πi·n·l/nt) · Φ[l-m·nt/2] / √2
-
-    The sub-band block for channel m occupies indices
-    [(m−1)·half, (m+1)·half) of the one-sided spectrum.
-
-    **2. DC edge channel (m = 0)**
-
-    The DC contribution is reconstructed by a direct DFT sum (inverse of
-    the projection in the forward transform):
-
-        X[l] += Σ_n W[n,0] · exp(-4πi·n·l/nt) · Φ[l] / √2
-
-    **3. Nyquist edge channel (m = nf)**
-
-    Analogous to DC but targeting the top half of the spectrum.
-
-    Finally, taking the real part of the inverse FFT of the accumulated
-    spectrum gives x(t).
-
-    Parameters
-    ----------
-    coeffs : array, shape (nt, nf + 1) or (batch, nt, nf + 1), float64
-        Real-valued WDM coefficients. Outputs are returned canonically as
-        ``(batch, nt, nf + 1)``.
-    a, d : float
-        Window parameters (d is reserved/unused).
-    dt : float
-        Sampling interval of the original signal.
-    backend : Backend
-        Array / FFT backend.
-
-    Returns
-    -------
-    signal : array, shape (batch, nt * nf), float64
-        Reconstructed time-domain signal.
-    """
-    xp = backend.xp
-    w = backend.asarray(coeffs, dtype=xp.float64)
-    if w.ndim not in (2, 3):
-        raise ValueError("WDM coefficients must be a two- or three-dimensional array.")
-    if w.ndim == 2:
-        w = w[None, :, :]
-
-    nt, ncols = (int(dim) for dim in w.shape[-2:])
-    nf = ncols - 1
-    validate_transform_shape(nt, nf)
-    validate_window_parameter(a)
-    validate_window_order(d)
-
-    window = backend.asarray(
-        phi_window(backend, nt, nf, dt, a, d),
-        dtype=xp.complex128,
-    )
-    spectrum = _reconstruct_spectrum_from_wdm_batch(
-        w,
-        nt=nt,
-        nf=nf,
-        window=window,
-        backend=backend,
-    )
-    return xp.real(backend.fft.ifft(spectrum, axis=-1))
+    """Synthesize real samples from packed Meyer coefficients."""
+    spectrum = _synthesise(coeffs, a, d, dt, backend)
+    return backend.fft.irfft(spectrum, axis=-1, norm="ortho")
 
 
 def from_wdm_to_freq(
-    coeffs: Any,
-    *,
-    a: float,
-    d: float,
-    dt: float,
-    backend: Backend,
+    coeffs: Any, *, a: float, d: float, dt: float, backend: Backend
 ) -> Any:
-    """Reconstruct the Fourier-domain signal represented by WDM coefficients."""
-    xp = backend.xp
-    w = backend.asarray(coeffs, dtype=xp.float64)
-    if w.ndim not in (2, 3):
-        raise ValueError("WDM coefficients must be a two- or three-dimensional array.")
-    if w.ndim == 2:
-        w = w[None, :, :]
-
-    nt, ncols = (int(dim) for dim in w.shape[-2:])
-    nf = ncols - 1
-    validate_transform_shape(nt, nf)
-    validate_window_parameter(a)
-    validate_window_order(d)
-
-    window = backend.asarray(
-        phi_window(backend, nt, nf, dt, a, d),
-        dtype=xp.complex128,
-    )
-    analytic = _reconstruct_spectrum_from_wdm_batch(
-        w,
-        nt=nt,
-        nf=nf,
-        window=window,
-        backend=backend,
-    )
-    return _project_to_real_signal_spectrum(analytic, backend)
+    """Return the ordinary unnormalised, Hermitian FFT of the synthesis."""
+    spectrum = _synthesise(coeffs, a, d, dt, backend)
+    positive = spectrum * sqrt(2 * (spectrum.shape[-1] - 1))
+    return backend.xp.concatenate((positive, positive[:, -2:0:-1].conj()), axis=1)
