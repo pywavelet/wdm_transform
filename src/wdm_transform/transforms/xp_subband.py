@@ -1,118 +1,58 @@
-"""NumPy / CuPy implementation of low-level WDM sub-band transforms.
+"""Compact Meyer analysis and synthesis on a one-sided Fourier grid.
 
-This module implements the additive "sub-band" API for users who already
-have data on a compact slice of the full one-sided Fourier grid and do not
-want to materialize the entire spectrum.
-
-Grid conventions
-----------------
-The input Fourier data lives on the full non-negative FFT grid of length
-``nfreqs_fourier = N / 2 + 1`` where ``N = ntimes_wdm * nfreqs_wdm`` is the
-length of the corresponding full time series.  A compact input array
-``data`` of length ``lendata`` is interpreted as occupying indices
-``kmin .. kmin + lendata - 1`` on that global one-sided grid and being zero
-everywhere else.
-
-The output WDM coefficients are also compact: only the frequency channels
-that can receive non-zero contributions from the supplied Fourier span are
-returned.  If ``half = ntimes_wdm / 2``, then:
-
-* the DC channel ``m = 0`` touches Fourier bins ``[0, half)``
-* an interior channel ``m`` touches bins ``[(m-1) * half, (m+1) * half)``
-* the Nyquist channel ``m = nfreqs_wdm`` touches bins
-  ``[nfreqs_wdm * half - half, nfreqs_wdm * half]``
-
-This locality is what makes the sub-band transform practical: a compact
-Fourier span only overlaps a compact WDM span.
-
-Forward transform
------------------
-``forward_wdm_subband`` reuses the same per-channel formulas as the full
-transform, but replaces full-spectrum indexing with local gathers from the
-compact one-sided input plus implicit zero fill outside the supplied span.
-The returned coefficient block therefore matches the corresponding slice of
-the full WDM transform under the assumption that the omitted Fourier bins are
-exactly zero.
-
-Inverse transform
------------------
-``inverse_wdm_subband`` performs the opposite operation.  It reconstructs
-only the minimal touched one-sided Fourier span for the supplied compact WDM
-block, again using the same DC / interior / Nyquist formulas as the full
-inverse.  The result is returned as a compact complex array together with the
-starting Fourier index ``kmin``.
-
-Normalization
--------------
-The compact inverse returns values on the package's one-sided Fourier
-convention using the same manuscript normalization as the full inverse.
+Only the touched span is materialised. Indices are physical channel numbers,
+so compact results match slices of the unpacked structural-zero grid. A
+coefficient block never multiplexes DC and Nyquist in a single column.
 """
 
 from __future__ import annotations
 
+from math import sqrt
 from typing import Any
 
 from ..backends import Backend
-from ..windows import (
-    cnm,
-    phi_window,
-    validate_window_order,
-    validate_window_parameter,
-)
+from ..windows import phi_window, validate_window_params
 from ._subband import (
+    _require_integer_span,
     dt_from_df,
     fourier_span_from_wdm_span,
-    validate_fourier_span,
-    validate_subband_grid,
-    validate_wdm_span,
     wdm_span_from_fourier_span,
 )
+from .xp_backend import _edge_analysis, _interior_analysis, _interior_synthesis
 
 
-def _extract_fourier_slice(
-    data: Any,
-    *,
-    start: int,
-    stop: int,
-    kmin: int,
+def _edge_column(samples: Any, window: Any, backend: Backend) -> Any:
+    """Interleave retained edge values with exact zeros at odd physical rows."""
+    xp = backend.xp
+    values = _edge_analysis(samples, window, backend)
+    return xp.stack((values, xp.zeros_like(values)), axis=1).reshape(1, -1)
+
+
+def _forward_values(
+    spectrum: Any,
+    window: Any,
+    nf: int,
+    mmin: int,
+    width: int,
+    pad: tuple[int, int],
     backend: Backend,
 ) -> Any:
-    """Return ``data[start:stop]`` on the full one-sided grid, zero-filling outside the input span."""
     xp = backend.xp
-    start = int(start)
-    stop = int(stop)
-    span_start = int(kmin)
-    span_stop = span_start + int(data.shape[0])
-
-    block = xp.zeros(stop - start, dtype=xp.complex128)
-    overlap_start = max(start, span_start)
-    overlap_stop = min(stop, span_stop)
-    if overlap_start < overlap_stop:
-        block[overlap_start - start:overlap_stop - start] = data[
-            overlap_start - span_start:overlap_stop - span_start
-        ]
-    return block
-
-
-def _accumulate_fourier_slice(
-    target: Any,
-    values: Any,
-    *,
-    start: int,
-    kmin: int,
-) -> None:
-    """Accumulate a full-grid slice onto the compact output span."""
-    start = int(start)
-    stop = start + int(values.shape[0])
-    span_start = int(kmin)
-    span_stop = span_start + int(target.shape[0])
-
-    overlap_start = max(start, span_start)
-    overlap_stop = min(stop, span_stop)
-    if overlap_start < overlap_stop:
-        target[overlap_start - span_start:overlap_stop - span_start] += values[
-            overlap_start - start:overlap_stop - start
-        ]
+    nt = window.shape[0]
+    # Complete just the support of the touched channels.
+    spectrum = xp.pad(spectrum, pad) / sqrt(nt * nf)
+    half = nt // 2
+    stop = mmin + width
+    bands = []
+    if mmin == 0:
+        bands.append(_edge_column(spectrum[:half], window, backend))
+    first = max(mmin, 1)
+    if first < min(stop, nf):
+        interior = spectrum[:-1] if stop > nf else spectrum
+        bands.append(_interior_analysis(interior, first, window, backend))
+    if stop > nf:
+        bands.append(_edge_column(spectrum[: -half - 1 : -1].conj(), window, backend))
+    return xp.concatenate(bands, axis=0).T
 
 
 def forward_wdm_subband(
@@ -126,124 +66,40 @@ def forward_wdm_subband(
     a: float,
     d: float,
     backend: Backend,
+    kernel: Any = _forward_values,
 ) -> tuple[Any, int]:
-    """Forward WDM transform from a compact one-sided Fourier sub-band."""
+    """Analyse ordinary rFFT samples on [kmin, kmin + len(data))."""
     xp = backend.xp
-    validate_subband_grid(
-        nfreqs_fourier=nfreqs_fourier,
-        nfreqs_wdm=nfreqs_wdm,
-        ntimes_wdm=ntimes_wdm,
-    )
-    validate_window_parameter(a)
-    validate_window_order(d)
-
+    nt, nf = ntimes_wdm, nfreqs_wdm
+    validate_window_params(a, d)
     dt = dt_from_df(df=df, nfreqs_fourier=nfreqs_fourier)
     spectrum = backend.asarray(data, dtype=xp.complex128)
     if spectrum.ndim != 1:
         raise ValueError("Input Fourier sub-band data must be one-dimensional.")
 
-    validate_fourier_span(
-        nfreqs_fourier=nfreqs_fourier,
-        kmin=kmin,
-        lendata=int(spectrum.shape[0]),
+    grid = dict(nfreqs_fourier=nfreqs_fourier, nfreqs_wdm=nf, ntimes_wdm=nt)
+    _require_integer_span(**grid, kmin=kmin)
+    mmin, width = wdm_span_from_fourier_span(
+        **grid, kmin=kmin, lendata=spectrum.shape[0]
     )
+    start, length = fourier_span_from_wdm_span(**grid, mmin=mmin, nf_sub_wdm=width)
+    window = phi_window(backend, nt, nf, dt, a, d)
+    pad = (kmin - start, start + length - kmin - spectrum.shape[0])
+    return kernel(spectrum, window, nf, mmin, width, pad, backend), mmin
 
-    mmin, nf_sub_wdm = wdm_span_from_fourier_span(
-        nfreqs_fourier=nfreqs_fourier,
-        nfreqs_wdm=nfreqs_wdm,
-        ntimes_wdm=ntimes_wdm,
-        kmin=kmin,
-        lendata=int(spectrum.shape[0]),
-    )
 
-    n_total = int(ntimes_wdm) * int(nfreqs_wdm)
-    half = int(ntimes_wdm) // 2
-    window = backend.asarray(
-        phi_window(backend, int(ntimes_wdm), int(nfreqs_wdm), dt, a, d),
-        dtype=xp.complex128,
-    )
+def _edge_fft(column: Any, backend: Backend) -> Any:
+    """Reject unused edge cells instead of silently discarding old data."""
+    xp = backend.xp
+    valid = xp.all(column[1::2] == 0)
+    if backend.name == "jax":
+        from jax.core import Tracer
 
-    coeffs = xp.zeros((int(ntimes_wdm), nf_sub_wdm), dtype=xp.float64)
-    narr = xp.arange(int(ntimes_wdm))
-
-    for local_idx, m in enumerate(range(mmin, mmin + nf_sub_wdm)):
-        if m == 0:
-            block = _extract_fourier_slice(
-                spectrum,
-                start=1,
-                stop=half,
-                kmin=kmin,
-                backend=backend,
-            ) * window[1:half]
-            larr = xp.arange(1, half)
-            x0 = _extract_fourier_slice(
-                spectrum,
-                start=0,
-                stop=1,
-                kmin=kmin,
-                backend=backend,
-            )[0]
-            coeffs[:, local_idx] = xp.real(
-                xp.sum(
-                    xp.exp(4j * xp.pi * larr[None, :] * narr[:, None] / int(ntimes_wdm))
-                    * block[None, :],
-                    axis=1,
-                )
-                + x0 * window[0] / 2.0
-            ) * xp.sqrt(2.0)
-            continue
-
-        if m == int(nfreqs_wdm):
-            start = n_total // 2 - half
-            block = _extract_fourier_slice(
-                spectrum,
-                start=start,
-                stop=n_total // 2,
-                kmin=kmin,
-                backend=backend,
-            ) * window[-half:]
-            larr = xp.arange(start, n_total // 2)
-            xnyq = _extract_fourier_slice(
-                spectrum,
-                start=n_total // 2,
-                stop=n_total // 2 + 1,
-                kmin=kmin,
-                backend=backend,
-            )[0]
-            coeffs[:, local_idx] = xp.real(
-                xp.sum(
-                    xp.exp(4j * xp.pi * larr[None, :] * narr[:, None] / int(ntimes_wdm))
-                    * block[None, :],
-                    axis=1,
-                )
-                + xp.conjugate(xnyq) * window[0] / 2.0
-            ) * xp.sqrt(2.0)
-            continue
-
-        phase = xp.conjugate(cnm(backend, narr, m))
-        upper = _extract_fourier_slice(
-            spectrum,
-            start=m * half,
-            stop=(m + 1) * half,
-            kmin=kmin,
-            backend=backend,
-        )
-        lower = _extract_fourier_slice(
-            spectrum,
-            start=(m - 1) * half,
-            stop=m * half,
-            kmin=kmin,
-            backend=backend,
-        )
-        block = xp.concatenate([upper, lower])
-        xnm_time = backend.fft.ifft(block * window) * int(ntimes_wdm)
-        coeffs[:, local_idx] = (
-            ((-1) ** (m * narr))
-            * xp.sqrt(2.0)
-            * xp.real(phase * xnm_time)
-        )
-
-    return coeffs, mmin
+        if isinstance(valid, Tracer):
+            return backend.fft.fft(xp.where(valid, column[::2], xp.nan))
+    if not bool(valid):
+        raise ValueError("Odd Meyer edge rows must be zero.")
+    return backend.fft.fft(column[::2])
 
 
 def inverse_wdm_subband(
@@ -258,110 +114,43 @@ def inverse_wdm_subband(
     d: float,
     backend: Backend,
 ) -> tuple[Any, int]:
-    """Inverse WDM transform onto a compact one-sided Fourier sub-band."""
+    """Reconstruct the ordinary rFFT span touched by physical channels."""
     xp = backend.xp
-    validate_subband_grid(
-        nfreqs_fourier=nfreqs_fourier,
-        nfreqs_wdm=nfreqs_wdm,
-        ntimes_wdm=ntimes_wdm,
-    )
-    validate_window_parameter(a)
-    validate_window_order(d)
-
+    nt, nf = ntimes_wdm, nfreqs_wdm
+    validate_window_params(a, d)
     dt = dt_from_df(df=df, nfreqs_fourier=nfreqs_fourier)
-    w = backend.asarray(coeffs, dtype=xp.float64)
-    if w.ndim != 2:
-        raise ValueError("WDM sub-band coefficients must be a two-dimensional array.")
-    if int(w.shape[0]) != int(ntimes_wdm):
-        raise ValueError(
-            f"WDM sub-band coeffs must have ntimes_wdm={ntimes_wdm} rows; got {w.shape[0]}."
-        )
+    w = backend.asarray(coeffs)
+    if w.ndim != 2 or xp.iscomplexobj(w):
+        raise ValueError("WDM sub-band coefficients must be a real 2-D array.")
+    if w.shape[0] != nt:
+        raise ValueError(f"WDM sub-band coeffs must have ntimes_wdm={nt} rows.")
+    w = w.astype(xp.float64, copy=False)
+    grid = dict(nfreqs_fourier=nfreqs_fourier, nfreqs_wdm=nf, ntimes_wdm=nt)
+    _require_integer_span(**grid, mmin=mmin)
+    kmin, _ = fourier_span_from_wdm_span(**grid, mmin=mmin, nf_sub_wdm=w.shape[1])
 
-    nf_sub_wdm = int(w.shape[1])
-    validate_wdm_span(
-        nfreqs_wdm=nfreqs_wdm,
-        mmin=mmin,
-        nf_sub_wdm=nf_sub_wdm,
-    )
+    window = phi_window(backend, nt, nf, dt, a, d)
+    half = nt // 2
+    first = max(mmin, 1)
+    stop = mmin + w.shape[1]
+    # The first upper lobe and last lower lobe belong to the edges, or
+    # are zero when those channels are outside the requested sub-band.
+    dc = xp.zeros(half, dtype=xp.complex128)
+    nyq = xp.zeros_like(dc)
+    endpoint = dc[:0]
+    if mmin == 0:
+        dc = _edge_fft(w[:, 0], backend) * window[:half]
+    if stop > nf:
+        edge = _edge_fft(w[:, -1], backend)
+        nyq = edge * window[half:]
+        endpoint = edge[:1] * window[0]
 
-    kmin, lendata = fourier_span_from_wdm_span(
-        nfreqs_fourier=nfreqs_fourier,
-        nfreqs_wdm=nfreqs_wdm,
-        ntimes_wdm=ntimes_wdm,
-        mmin=mmin,
-        nf_sub_wdm=nf_sub_wdm,
-    )
-
-    half = int(ntimes_wdm) // 2
-    n_total = int(ntimes_wdm) * int(nfreqs_wdm)
-    window = backend.asarray(
-        phi_window(backend, int(ntimes_wdm), int(nfreqs_wdm), dt, a, d),
-        dtype=xp.complex128,
-    )
-    reconstructed = xp.zeros(lendata, dtype=xp.complex128)
-    narr = xp.arange(int(ntimes_wdm))
-
-    for local_idx, m in enumerate(range(int(mmin), int(mmin) + nf_sub_wdm)):
-        if m == 0:
-            coeffs_dc = w[:, local_idx]
-            larr = xp.arange(half)
-            dc_block = (
-                xp.sum(
-                    coeffs_dc[:, None]
-                    * xp.exp(
-                        -4j
-                        * xp.pi
-                        * narr[:, None]
-                        * larr[None, :]
-                        / int(ntimes_wdm)
-                    ),
-                    axis=0,
-                )
-                * window[:half]
-                / xp.sqrt(2.0)
-            )
-            _accumulate_fourier_slice(reconstructed, dc_block, start=0, kmin=kmin)
-            continue
-
-        if m == int(nfreqs_wdm):
-            coeffs_nyq = w[:, local_idx]
-            start = n_total // 2 - half
-            larr = xp.arange(start, n_total // 2)
-            nyq_block = (
-                xp.sum(
-                    coeffs_nyq[:, None]
-                    * xp.exp(
-                        -4j
-                        * xp.pi
-                        * narr[:, None]
-                        * larr[None, :]
-                        / int(ntimes_wdm)
-                    ),
-                    axis=0,
-                )
-                * window[-half:]
-                / xp.sqrt(2.0)
-            )
-            _accumulate_fourier_slice(reconstructed, nyq_block, start=start, kmin=kmin)
-            _accumulate_fourier_slice(
-                reconstructed,
-                xp.asarray([xp.sum(coeffs_nyq) * window[0] / xp.sqrt(2.0)]),
-                start=n_total // 2,
-                kmin=kmin,
-            )
-            continue
-
-        sign = (-1) ** ((m - 1) * narr)
-        shifted = (
-            backend.fft.fft(cnm(backend, narr, m) * w[:, local_idx] * sign)
-            * xp.concatenate([window[-half:], window[:half]])
-            / xp.sqrt(2.0)
-        )
-        _accumulate_fourier_slice(
-            reconstructed,
-            shifted,
-            start=(m - 1) * half,
-            kmin=kmin,
-        )
-
-    return reconstructed, kmin
+    if first < min(stop, nf):
+        interior = w[:, first - mmin : min(stop, nf) - mmin]
+        mid = _interior_synthesis(interior.T, first, window, backend)
+        upper = xp.concatenate((dc, mid[:, :half].reshape(-1)))
+        lower = xp.concatenate((mid[:, half:].reshape(-1), nyq))
+        span = upper + lower
+    else:
+        span = dc + nyq
+    return xp.concatenate((span, endpoint)) * sqrt(nt * nf), kmin
