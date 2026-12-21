@@ -308,15 +308,30 @@ def plot_wdm_grid(
     whiten_by: np.ndarray | None = None,
     **kwargs: Any,
 ) -> tuple[Any, Any]:
-    """Render the WDM coefficient grid as an image over time and frequency."""
+    """Render cells centred at the WDM times and channel frequencies.
+
+    A frequency range crops the view without moving or rescaling the cells.
+    """
     plt = _get_pyplot()
     from matplotlib.colors import LogNorm, TwoSlopeNorm
 
     coeffs = _wdm_unpacked_grid(wdm)
+    time_grid = _wdm_time_grid(wdm)
+    freq_grid = _wdm_freq_grid(wdm)
+    # imshow takes outer edges, whereas the grid coordinates are centres.
+    half_dt = wdm.delta_t / 2
+    half_df = wdm.delta_f / 2
+    extent = (
+        time_grid[0] - half_dt,
+        time_grid[-1] + half_dt,
+        freq_grid[0] - half_df,
+        freq_grid[-1] + half_df,
+    )
+    if freq_range is None:
+        # DC cannot be shown on a logarithmic frequency axis.
+        freq_range = (half_df if freq_scale == "log" else extent[2], extent[3])
     if coeffs.ndim == 3:
         fig, axes = _batched_axes(ax=ax, batch_size=coeffs.shape[0], sharex=True, sharey=True)
-        time_grid = _wdm_time_grid(wdm)
-        freq_grid = _wdm_freq_grid(wdm)
 
         for idx, axis in enumerate(axes):
             z = coeffs[idx].T
@@ -356,7 +371,7 @@ def plot_wdm_grid(
             image = axis.imshow(
                 z,
                 aspect="auto",
-                extent=[time_grid[0], time_grid[-1], freq_grid[0], freq_grid[-1]],
+                extent=extent,
                 origin="lower",
                 cmap=cmap_obj,
                 norm=local_norm,
@@ -374,11 +389,9 @@ def plot_wdm_grid(
 
             axis.set_yscale(freq_scale)
             axis.set_ylabel("Frequency [Hz]")
-            _fmt_time_axis(time_grid, axis)
+            _fmt_time_axis(time_grid, axis, t0=extent[0], tmax=extent[1])
             axis.set_title(f"Batch {idx}")
-
-            local_freq_range = freq_range or (float(freq_grid[0]), float(freq_grid[-1]))
-            axis.set_ylim(local_freq_range)
+            axis.set_ylim(freq_range)
 
             if detailed_axes:
                 axis.set_xlabel(rf"Time bins [$\Delta T$={wdm.delta_t:.4g}s, Nt={wdm.nt}]")
@@ -413,8 +426,6 @@ def plot_wdm_grid(
     else:
         fig, axis = ax.figure, ax
 
-    time_grid = _wdm_time_grid(wdm)
-    freq_grid = _wdm_freq_grid(wdm)
     z = coeffs.T
     if whiten_by is not None:
         z = z / whiten_by
@@ -451,7 +462,7 @@ def plot_wdm_grid(
     image = axis.imshow(
         z,
         aspect="auto",
-        extent=[time_grid[0], time_grid[-1], freq_grid[0], freq_grid[-1]],
+        extent=extent,
         origin="lower",
         cmap=cmap_obj,
         norm=norm,
@@ -467,9 +478,7 @@ def plot_wdm_grid(
 
     axis.set_yscale(freq_scale)
     axis.set_ylabel("Frequency [Hz]")
-    _fmt_time_axis(time_grid, axis)
-
-    freq_range = freq_range or (float(freq_grid[0]), float(freq_grid[-1]))
+    _fmt_time_axis(time_grid, axis, t0=extent[0], tmax=extent[1])
     axis.set_ylim(freq_range)
 
     if detailed_axes:
