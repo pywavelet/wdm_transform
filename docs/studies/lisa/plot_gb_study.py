@@ -133,11 +133,13 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     band = slice(inj["band"]["band_start"], inj["band"]["band_stop"])
     amplitude = np.abs(np.asarray(wdm.grid[0, :, band])) / np.sqrt(var[:, band])
     tg = np.asarray(wdm.time_grid) / 86400.0
+    # imshow takes cell edges. The WDM times n ΔT are cell centres.
+    half_dt = 0.5 * (tg[1] - tg[0])
     centers = fg[band] * 1e3
     half_df = 0.5 * (fg[1] - fg[0]) * 1e3
     im = ax3.imshow(
         amplitude.T, aspect="auto",
-        extent=[tg[0], tg[-1] + (tg[1] - tg[0]),
+        extent=[tg[0] - half_dt, tg[-1] + half_dt,
                 centers[0] - half_df, centers[-1] + half_df],
         origin="lower", cmap="magma", norm=LogNorm(vmin=0.1, vmax=10),
         interpolation="nearest", rasterized=True,
