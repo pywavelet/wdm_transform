@@ -73,3 +73,31 @@ def test_public_layout(backend):
         np.testing.assert_allclose(
             wdm_inner_product(a, a, var), np.sum(np.asarray(w.coeffs[..., 1:]) ** 2) / 2
         )
+
+
+def test_migration_rejects_mismatched_strain_scale_edges():
+    old = np.zeros((2, 8, 9))
+    old[0, :, 0] = 1
+    old[1, :, -1] = 1e-23
+    convert_legacy_wdm(old)
+    old[1, 0, -1] = 0
+    with pytest.raises(ValueError, match="duplicate"):
+        convert_legacy_wdm(old)
+
+
+def test_jax_pixel_variance_and_mask_gradients():
+    jax = pytest.importorskip("jax")
+    from wdm_transform import get_backend, wdm_inner_product, wdm_noise_variance
+
+    xp = get_backend("jax").xp
+
+    def quadratic(x, psd):
+        var = wdm_noise_variance(psd, nt=8, nf=8, dt=0.5)
+        return wdm_inner_product(x, x, var)
+
+    x = xp.arange(64.0).reshape(8, 8)
+    dx, ds = jax.jit(jax.grad(quadratic, argnums=(0, 1)))(x, xp.ones(9))
+    np.testing.assert_array_equal(dx[:, 0], 0)
+    np.testing.assert_array_equal(dx[:, 1:], 2 * x[:, 1:])
+    np.testing.assert_array_equal(ds[1:-1], -xp.sum(x[:, 1:] ** 2, axis=0))
+    np.testing.assert_array_equal(ds[::8], 0)

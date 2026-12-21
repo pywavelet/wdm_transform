@@ -15,6 +15,8 @@ def validate_subband_grid(
     ntimes_wdm: int,
 ) -> int:
     """Validate the full one-sided Fourier grid against the full WDM grid."""
+    _require_integer_span(nfreqs_fourier=nfreqs_fourier, nfreqs_wdm=nfreqs_wdm,
+                          ntimes_wdm=ntimes_wdm)
     nfreqs_fourier = int(nfreqs_fourier)
     nfreqs_wdm = int(nfreqs_wdm)
     ntimes_wdm = int(ntimes_wdm)
@@ -119,6 +121,8 @@ def _gaussian_fourier_span(
 
 def dt_from_df(*, df: float, nfreqs_fourier: int) -> float:
     """Recover the full-grid sampling cadence from the one-sided spacing."""
+    if nfreqs_fourier < 2:
+        raise ValueError("nfreqs_fourier must be at least 2.")
     if df <= 0.0:
         raise ValueError("df must be positive.")
     return 1.0 / (2 * (int(nfreqs_fourier) - 1) * df)
@@ -132,6 +136,7 @@ def validate_fourier_span(
 ) -> None:
     """Validate a compact one-sided Fourier span."""
     nfreqs_fourier = int(nfreqs_fourier)
+    _require_integer_span(kmin=kmin, lendata=lendata)
     kmin = int(kmin)
     lendata = int(lendata)
 
@@ -156,6 +161,7 @@ def validate_wdm_span(
 ) -> None:
     """Validate a compact WDM frequency-channel span."""
     nfreqs_wdm = int(nfreqs_wdm)
+    _require_integer_span(mmin=mmin, nf_sub_wdm=nf_sub_wdm)
     mmin = int(mmin)
     nf_sub_wdm = int(nf_sub_wdm)
 

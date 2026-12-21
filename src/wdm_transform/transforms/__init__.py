@@ -393,10 +393,8 @@ def from_freq_to_wdm_band(
         The requested coefficient block with shape
         ``(ntimes_wdm, nf_sub_wdm)``.
     """
-    if window == "gaussian":
-        # Validate the requested block before computing the larger touched span.
-        _require_integer_span(mmin=mmin, nf_sub_wdm=nf_sub_wdm)
-        validate_wdm_span(nfreqs_wdm=nfreqs_wdm, mmin=mmin, nf_sub_wdm=nf_sub_wdm)
+    _require_integer_span(mmin=mmin, nf_sub_wdm=nf_sub_wdm)
+    validate_wdm_span(nfreqs_wdm=nfreqs_wdm, mmin=mmin, nf_sub_wdm=nf_sub_wdm)
     coeffs, touched_mmin = from_freq_to_wdm_subband(
         data,
         df=df,

@@ -67,7 +67,12 @@ def convert_legacy_wdm(coeffs: Any) -> np.ndarray:
     nf = width - 1
     half = nt // 2
     edges = old[..., [0, -1]]
-    if not np.allclose(edges[..., :half, :], edges[..., half:, :], atol=1e-13):
+    # A fixed absolute tolerance would accept arbitrary strain-scale data.
+    # Bound roundoff relative to each series and edge, including near its zeros.
+    scale = np.max(np.abs(edges), axis=-2, keepdims=True)
+    if not np.allclose(
+        edges[..., :half, :], edges[..., half:, :], rtol=0, atol=1e-9 * scale
+    ):
         raise ValueError("Expected duplicate v0.6 Meyer edge rows.")
     out = np.array(old[..., :-1], dtype=float, copy=True)
     out[..., 1::2, 1::2] *= -1

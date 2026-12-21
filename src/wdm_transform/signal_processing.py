@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
+from .backends import get_backend
 from .windows import validate_transform_shape
 
 
@@ -78,11 +81,22 @@ def matched_filter_snr_rfft(
     return float(np.sqrt(max(float(np.real(snr2)), 0.0)))
 
 
+def _namespace(*arrays: Any) -> Any:
+    """Keep traced likelihoods on the input device without importing JAX eagerly."""
+    for value in arrays:
+        module = type(value).__module__.split(".")[0]
+        if module in ("jax", "jaxlib"):
+            return get_backend("jax").xp
+        if module == "cupy":
+            return get_backend("cupy").xp
+    return np
+
+
 def wdm_inner_product(
-    coeffs_a: np.ndarray,
-    coeffs_b: np.ndarray,
-    noise_var: np.ndarray,
-) -> float:
+    coeffs_a: Any,
+    coeffs_b: Any,
+    noise_var: Any,
+) -> Any:
     """Noise-weighted inner product of two real WDM coefficient grids.
 
     Computes the diagonal-Whittle inner product
@@ -92,39 +106,43 @@ def wdm_inner_product(
     NaN entries flag excluded coordinates. By default wdm_noise_variance
     masks column zero, which contains both independent Meyer edges.
     """
-    a = np.asarray(coeffs_a, dtype=float)
-    b = np.asarray(coeffs_b, dtype=float)
-    var = np.asarray(noise_var, dtype=float)
+    xp = _namespace(coeffs_a, coeffs_b, noise_var)
+    a = xp.asarray(coeffs_a, dtype=xp.float64)
+    b = xp.asarray(coeffs_b, dtype=xp.float64)
+    var = xp.asarray(noise_var, dtype=xp.float64)
     if a.shape != b.shape:
         raise ValueError("coeffs_a and coeffs_b must have matching shapes.")
     if np.broadcast_shapes(a.shape, var.shape) != a.shape:
         raise ValueError("noise_var must broadcast to the coefficient shape.")
-    mask = np.isfinite(var) & (var > 0)
-    return float(np.sum(np.where(mask, a * b / np.where(mask, var, 1.0), 0.0)))
+    mask = xp.isfinite(var) & (var > 0)
+    value = xp.sum(xp.where(mask, a * b / xp.where(mask, var, 1.0), 0.0))
+    return float(value) if xp is np else value
 
 
 def matched_filter_snr_wdm(
-    coeffs: np.ndarray,
-    noise_var: np.ndarray,
-) -> float:
+    coeffs: Any,
+    noise_var: Any,
+) -> Any:
     """Matched-filter SNR for real WDM coefficients with diagonal noise variance.
 
     Equal to ``sqrt(<h, h>)`` with :func:`wdm_inner_product`; NaN-flagged
     DC/Nyquist edge channels are skipped automatically.
     """
     snr2 = wdm_inner_product(coeffs, coeffs, noise_var)
-    return float(np.sqrt(max(snr2, 0.0)))
+    xp = _namespace(snr2)
+    snr = xp.sqrt(xp.maximum(snr2, 0.0))
+    return float(snr) if xp is np else snr
 
 
 def wdm_noise_variance(
-    noise_psd: np.ndarray,
+    noise_psd: Any,
     *,
     nt: int,
     nf: int,
     dt: float,
     layout: str | None = None,
     window: str = "meyer",
-) -> np.ndarray:
+) -> Any:
     """Interior pixel variances from a one-sided PSD on nf+1 channel centres.
 
     Meyer uses S(f_m)/(2 dt), exact for white noise. The diagonal approximation
@@ -142,14 +160,15 @@ def wdm_noise_variance(
         raise ValueError("Unknown window or layout.")
     if window == "gaussian" and layout == "packed":
         raise ValueError("The modified Gaussian transform requires grid layout.")
-    psd = np.asarray(noise_psd, dtype=float)
+    xp = _namespace(noise_psd)
+    psd = xp.asarray(noise_psd, dtype=xp.float64)
     if psd.shape != (nf + 1,):
         raise ValueError(f"noise_psd must have shape ({nf + 1},).")
     width = nf + int(layout == "grid" or window == "gaussian")
-    out = np.full((nt, width), np.nan)
     scale = nt * nf if window == "gaussian" else 1
-    out[:, 1:nf] = psd[1:nf] * (scale / (2.0 * dt))
-    return out
+    interior = psd[1:nf] * (scale / (2.0 * dt))
+    row = xp.pad(interior, (1, width - nf), constant_values=xp.nan)
+    return xp.broadcast_to(row, (nt, width)).copy()
 
 
 __all__ = [
