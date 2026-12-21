@@ -28,32 +28,11 @@ These two inverse paths answer slightly different questions:
 - `to_time_series()`: do the coefficients preserve the original waveform?
 - `to_frequency_series()`: do they preserve the original spectrum?
 
-Both reconstruction errors are at the level of floating-point roundoff
-($\epsilon_{\rm rt} \lesssim 10^{-16}$ for double precision, across all
-backends and sizes).
-
-## The Explicit Inverse
-
-The package implements the inverse WDM transform in closed form. In the
-frequency domain,
-
-$$
-\tilde x[\ell] = \sum_{n=0}^{N_t-1} \sum_{m=0}^{N_f} \tilde g_{nm}[\ell]\, w_{nm}
-$$
-
-with channel-wise expressions for the three cases — DC ($m=0$), interior
-($0 < m < N_f$) and Nyquist ($m = N_f$) — derived from the discrete
-orthogonality relation
-
-$$
-\sum_{n=0}^{N_t - 1}\sum_{m=0}^{N_f}
-   \tilde g_{nm}^{*}[\ell]\, \tilde g_{nm}[\ell'] = \delta_{\ell\ell'} .
-$$
-
-The interior atoms are exactly orthonormal; the DC and Nyquist channels
-are overcomplete by $N_t$ real numbers each, but enter the inverse with
-the same closed form. This is the first explicit statement of the inverse
-WDM transform we are aware of in the literature.
+With $X=\mathrm{FFT}(x)/\sqrt N$, the inverse is
+$X[\ell]=\sum_{(n,m)\in\mathcal I}\tilde g_{nm}[\ell]w_{nm}$, where
+$\mathcal I$ contains all interior coordinates and even times on both
+edges. The package returns the raw spectrum $\sqrt N X$ or its inverse
+FFT. Full coefficients preserve time-domain energy.
 
 ## Why Work In WDM Space At All?
 
@@ -83,61 +62,41 @@ power spectral density (PSD) $S(f)$. The diagonal form follows because
 $\mathbf{C}$ is approximately circulant and the FFT diagonalises
 circulant matrices.
 
-### Locally Stationary Noise
+### Retaining a subset
 
-The WDM transform plays the same role for **locally stationary** noise.
-If the noise PSD $S_n(t, f)$ varies slowly compared to a WDM cell of size
-$\Delta T \times \Delta F$, the WDM noise covariance is approximately
-diagonal:
+In a complete orthonormal basis let $J=C^{-1}$ be the precision and split
+coordinates into retained $R$ and excluded $E$. The exact Gaussian marginal uses
 
 $$
-\langle w^{\rm noise}_{nm}\, w^{\rm noise}_{pq} \rangle
-   \approx S_{nm}\, \delta_{np}\, \delta_{mq},
-\qquad
-S_{nm} \approx S(t_n, f_m)\, \Delta F
+C_{RR}^{-1}=J_{RR}-J_{RE}J_{EE}^{-1}J_{ER},\qquad
+\log\det C_{RR}=\log\det C+\log\det J_{EE}.
 $$
 
-and the log-likelihood reduces to a pixel-wise sum over the WDM grid:
+Use a solve on $J_{EE}$, of dimension $N_t$ when excluding both edges.
+Projecting the precision alone generally gives a different answer for coloured
+noise even with diagonal Fourier covariance. White noise has zero cross-block.
 
-$$
-\ln p(\mathbf{d}\,|\,\boldsymbol{\theta}) =
--\tfrac{1}{2} \sum_{n, m}
-\left[\ln(2\pi S_{nm}) + \frac{(d_{nm} - h_{nm}(\boldsymbol\theta))^{2}}{S_{nm}}\right] .
-$$
+### Pixel Whittle approximation
 
-This is structurally identical to the frequency-domain Whittle likelihood,
-but the one-dimensional sum over frequency bins is replaced by a
-two-dimensional sum over time-frequency pixels. The key advantage is that
-$S_{nm}$ can vary with time — non-stationarity enters as a smoothly
-varying surface, not as off-diagonal covariance terms.
+If the one-sided PSD varies little over the atoms, approximate the covariance
+by independent variances $V_{nm}=S(t_n,f_m)/(2\Delta t)$. Check log likelihood
+ratios and determinants against the exact marginal for representative signals.
+Sharp lines or rapidly varying noise can spoil this approximation.
 
-### When Does The Diagonal Approximation Hold?
+```python
+import numpy as np
+from wdm_transform import TimeSeries, wdm_noise_variance
 
-The diagonal covariance is exact for white noise, an excellent
-approximation for coloured *stationary* noise (off-diagonal correlations
-typically below a few percent), and a controlled approximation for
-locally stationary noise as long as:
+nt, nf, dt = 8, 8, 0.25
+w = TimeSeries(np.arange(64.0), dt=dt).to_wdm(nt=nt)
+v = wdm_noise_variance(np.ones(nf+1), nt=nt, nf=nf, dt=dt)
+keep = np.isfinite(v)
+assert keep.sum() == nt*(nf-1)
+r = w.coeffs[0][keep]
+logp = -0.5 * np.sum(r*r/v[keep] + np.log(2*np.pi*v[keep]))
+```
 
-- the PSD varies slowly compared to the cell width $\Delta T$ in time
-- spectral features are wider than $\Delta F$ in frequency
-- the noise is approximately Gaussian
-
-If those conditions are violated — sharp spectral lines narrower than
-$\Delta F$, or rapid temporal variation — the off-diagonal entries become
-non-negligible and the diagonal Whittle form is no longer a safe
-approximation. A practical diagnostic is to whiten the data and check
-that the empirical WDM coefficient correlation matrix is approximately
-diagonal.
-
-## Worked Example
-
-A worked end-to-end example reproducing a LISA-like galactic-binary
-posterior using the WDM-Whittle likelihood lives in the executed
-walkthrough:
-
-- [WDM Walkthrough](../examples/wdm_walkthrough.py)
-
-Under a shared stationary noise model the WDM and frequency-domain
-posteriors agree to within sub-percent Jensen–Shannon divergence on the
-1D marginals, which is the controlled-comparison check that the WDM basis
-change is not biasing inference.
+The default mask deliberately omits packed column zero. A physical grid
+requires `layout="grid"` for the variance as well. It masks both outer
+columns. Never count structural zeros in a likelihood. For Gaussian windows,
+request `window="gaussian"` and validate the broader support independently.

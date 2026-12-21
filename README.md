@@ -7,11 +7,18 @@
 [![Docs](https://github.com/pywavelet/wdm_transform/actions/workflows/docs.yml/badge.svg)](https://pywavelet.github.io/wdm_transform/)
 [![arXiv](https://img.shields.io/badge/arXiv-2606.20269-b31b1b.svg)](https://arxiv.org/abs/2606.20269)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/main/docs/examples/wdm_walkthrough.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
 
 `wdm-transform` provides Wilson-Daubechies-Meyer (WDM) transforms and an opt-in
 orthogonalized modified-Gaussian Wilson (WDG) window for sampled one-dimensional
-signals. Both use the same package, objects, and coefficient layout.
+signals. Both use the same series and coefficient classes.
+
+**Breaking change from v0.6.** The default Meyer transform preserves time-domain
+energy and returns `(batch, nt, nf)`. Column zero interleaves DC and Nyquist
+from even time bins. Use `wdm.grid` for plotting. Old arrays, cached variances
+and compact likelihood callers require migration. The separate Gaussian
+transform retains its original layout and normalization.
+[Migration and layout](docs/guide/api-overview.md).
 
 ![wdm-transform demo](https://raw.githubusercontent.com/pywavelet/wdm_transform/main/docs/_static/demo.gif)
 
@@ -47,7 +54,7 @@ finite-tail reconstruction error, rather than the number of signal samples.
 The currently validated shape range is `0.3 <= nu <= 0.8`; small `nf` can
 limit accuracy. Set `nu` and `support` explicitly when needed.
 
-Both results have real coefficients shaped `(batch, nt, nf+1)`. `WDM` records
+Meyer stores `(batch, nt, nf)`. Gaussian stores `(batch, nt, nf+1)`. `WDM` records
 `window`, `nu`, and effective `support` as keyword-only metadata and passes
 them to every inverse. Changing basis requires a new transform; changing
 metadata does not convert coefficients. Gaussian rejects nondefault `a`/`d`,
@@ -61,6 +68,14 @@ colored-noise covariance model. The runnable
 `docs/examples/gaussian_comparison.py` example generates the guide's figure.
 
 ## Installation
+
+Install this revision with
+
+```bash
+pip install "wdm-transform[jax] @ git+https://github.com/pywavelet/wdm_transform.git@revision/orthonormal-packed-wdm"
+```
+
+The following commands install the latest released version, which may use the earlier layout.
 
 ```bash
 pip install wdm-transform

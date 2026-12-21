@@ -10,11 +10,62 @@ this page is a quick orientation.
 |---|---|---|
 | [`TimeSeries`](#wdm_transform.datatypes.TimeSeries) | Sampled time-domain data plus `dt` | `to_frequency_series()`, `to_wdm()`, `plot()` |
 | [`FrequencySeries`](#wdm_transform.datatypes.FrequencySeries) | FFT-domain data plus `df` | `to_time_series()`, `to_wdm()`, `plot()` |
-| [`WDM`](#wdm_transform.datatypes.WDM) | Packed $(N_t,\, N_f+1)$ real coefficients plus transform metadata | `to_time_series()`, `to_frequency_series()`, `plot()` |
+| [`WDM`](#wdm_transform.datatypes.WDM) | Packed $(N_t,\, N_f)$ Meyer coefficients plus transform metadata | `to_time_series()`, `to_frequency_series()`, `plot()` |
 
-All three accept either a single array `(n,)` or a leading-batch layout
-`(batch, n)` and store data canonically as batched. The `WDM` class stores
-coefficients as `(batch, nt, nf + 1)`.
+Series accept `(n,)` or `(batch, n)`. A Meyer `WDM` accepts `(nt, nf)` or
+`(batch, nt, nf)`. Full transforms preserve a leading batch axis even for
+one series. The separate modified Gaussian transform still has `nf+1` columns.
+
+## Migration from v0.6
+
+Both dimensions must be positive and even. With zero-based indices, for every
+`k = 0, ..., nt//2-1`, `coeffs[..., 2*k, 0]` stores DC at physical time index
+`2*k` and `coeffs[..., 2*k+1, 0]` stores Nyquist at that **same** time.
+`dc_channel` and `nyquist_channel` return just the `nt//2` entries per series.
+Columns `1:nf` retain their original physical indices. `freq_grid` describes
+the plotting view, never the interleaved column.
+
+```python
+import numpy as np
+from wdm_transform import TimeSeries, pack_wdm, unpack_wdm
+
+x = np.random.default_rng(14).normal(size=64)
+w = TimeSeries(x, dt=0.25).to_wdm(nt=8)
+assert w.coeffs.shape == (1, 8, 8)
+assert w.grid.shape == (1, 8, 9)
+np.testing.assert_array_equal(pack_wdm(w.grid), w.coeffs)
+np.testing.assert_array_equal(unpack_wdm(w.coeffs), w.grid)
+np.testing.assert_allclose(np.sum(w.coeffs**2), x @ x)
+np.testing.assert_allclose(w.to_time_series().data[0], x)
+```
+
+Use `layout="grid"` on both low-level full transform calls for a physical grid.
+It has zero odd rows at both edges. The default packed inverse rejects these
+odd-width arrays. Validate external grids eagerly before JAX tracing. An
+invalid floating-point grid gives NaNs inside a compiled call.
+
+For existing full Meyer data use `convert_legacy_wdm(old)` offline on the
+**duplicated** grid, then `WDM(packed, dt=dt, a=a, d=1)`. This scales the first
+half of each duplicated edge by $\sqrt{2/N}$ and interleaves the pair. An
+interior coefficient at $(n,m)$ is multiplied by $(-1)^{nm}/\sqrt N$.
+Recompute from samples if the duplicates were modified. Use the originating
+package version for legacy analyses until all inputs, templates and noise
+models have been migrated. Store the package version, layout, window,
+normalization, cadence and tiling alongside serialized arrays.
+
+Compact bands use consecutive physical channels and **do not change shape**.
+Recompute compact data and templates together. For interior-only bands the
+sign uses the absolute channel `mmin + local_index`. Divide legacy interior
+variances by `nt*nf` and transform both axes of a full covariance with the
+same signed rescaling. For bands touching an edge, regenerate the band and
+mask structural zeros. The new `wdm_noise_variance` masks both edges by
+default. Use `window="gaussian"` for the Gaussian variance convention.
+
+::: wdm_transform.layout.pack_wdm
+
+::: wdm_transform.layout.unpack_wdm
+
+::: wdm_transform.layout.convert_legacy_wdm
 
 ## Window Selection And Reconstruction
 

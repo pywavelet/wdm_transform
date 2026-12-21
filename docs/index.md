@@ -6,10 +6,10 @@
 [![Docs](https://github.com/pywavelet/wdm_transform/actions/workflows/docs.yml/badge.svg)](https://pywavelet.github.io/wdm_transform/)
 [![arXiv](https://img.shields.io/badge/arXiv-2606.20269-b31b1b.svg)](https://arxiv.org/abs/2606.20269)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/main/docs/examples/wdm_walkthrough.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
 
 **A NumPy / JAX implementation of the Wilson–Daubechies–Meyer (WDM)
-wavelet-packet time-frequency transform, with exact closed-form forward
+time-frequency transform, with exact closed-form forward
 and inverse, GPU-accelerated execution, and a Whittle-style likelihood
 for locally stationary inference.**
 
@@ -20,8 +20,7 @@ for locally stationary inference.**
 ## Install
 
 ```bash
-pip install wdm-transform           # core (NumPy)
-pip install wdm-transform[jax]      # CPU/GPU JAX backend
+pip install "wdm-transform[jax] @ git+https://github.com/pywavelet/wdm_transform.git@revision/orthonormal-packed-wdm"
 ```
 
 ## Quickstart
@@ -36,27 +35,21 @@ t = np.arange(N) * dt
 x = np.sin(2 * np.pi * 200 * t) + 0.1 * np.random.randn(N)
 
 series = TimeSeries(x, dt=dt)
-wdm    = series.to_wdm(nt=128)           # wdm.coeffs has shape (1, 128, 129)
+wdm    = series.to_wdm(nt=128)           # wdm.coeffs has shape (1, 128, 128)
 recon  = wdm.to_time_series()            # round-trips to machine precision
 
 assert np.allclose(recon.data, x, atol=1e-10)
 ```
 
-The coefficient array `wdm.coeffs` has shape $(\text{batch},\, N_t,\, N_f + 1)$ — a real
-time-frequency map that you can plot, slice, or feed straight into a
-WDM-Whittle likelihood.
+**Breaking change from v0.6.** The default Meyer transform preserves time-domain
+energy and returns `(batch, nt, nf)`. Column zero interleaves DC and Nyquist
+from even time bins. Use `wdm.grid` for plotting. Old arrays, cached variances
+and compact likelihood callers require migration. The separate Gaussian
+transform retains its original layout and normalization.
 
-## What Makes WDM Useful
-
-- **Exactly orthonormal interior atoms** — coefficients can be read
-  independently, with no leakage from neighbours.
-- **Closed-form inverse** to floating-point precision across NumPy and
-  JAX backends.
-- **JAX/GPU backend** — ~35× faster than NumPy at $N = 10^6$, suitable
-  for differentiable inference pipelines.
-- **WDM-Whittle likelihood** — a pixel-wise Gaussian likelihood that
-  naturally accommodates locally stationary noise without off-diagonal
-  covariance terms.
+See the [migration guide](guide/api-overview.md) for array conversions,
+likelihood masks and variance scaling. The [inference guide](guide/reconstruction-and-inference.md)
+explains when a diagonal Gaussian model is appropriate.
 
 ## Where To Go Next
 

@@ -1,3 +1,13 @@
+## Unreleased
+
+**Breaking change from v0.6.** The default Meyer transform preserves time-domain
+energy and returns `(batch, nt, nf)`. Column zero interleaves DC and Nyquist
+from even time bins. Use `wdm.grid` for plotting. Old arrays, cached variances
+and compact likelihood callers require migration. The separate Gaussian
+transform retains its original layout and normalization.
+
+[Migration guide](docs/guide/api-overview.md).
+
 ## v0.6.0 (2026-10-11)
 
 ### feat

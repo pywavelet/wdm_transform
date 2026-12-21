@@ -1,7 +1,6 @@
 # Windows And Atoms
 
-Both supported window families use the same Wilson pairing and coefficient
-layout. With the historical Meyer default, WDM is built from three ingredients:
+The default Meyer transform has three ingredients.
 
 - a smooth, compactly supported **Daubechies–Meyer frequency window** $\tilde\varphi$
 - a **Wilson-basis pairing** of positive- and negative-frequency atoms
@@ -9,7 +8,7 @@ layout. With the historical Meyer default, WDM is built from three ingredients:
 - a family of shifted, modulated atoms $\tilde g_{nm}$ in the discrete
   frequency domain
 
-These are what make the coefficient grid interpretable and the interior
+These are what make the coefficient grid interpretable and the retained
 atoms exactly orthonormal.
 
 `window="gaussian"` selects an orthogonalized modified-Gaussian window
@@ -51,10 +50,8 @@ at the cost of wider time-domain support).
 
 ### How $A$ Trades Off Time vs Frequency Localisation
 
-- **Smaller $A$**: narrower flat passband, longer cosine taper, sharper
-  spectral roll-off but broader time-domain support.
-- **Larger $A$**: wider flat passband, shorter taper, more compact in time
-  but more spectral leakage.
+- **Smaller $A$**: narrower flat passband, longer cosine taper and broader frequency support.
+- **Larger $A$**: wider flat passband, shorter taper and a slower transition to negligible time-domain tails.
 
 The figure below shows both effects side by side.
 
@@ -72,7 +69,7 @@ Adjacent compact Meyer windows overlap and obey a partition-of-unity property,
 allowing exact reconstruction:
 
 $$
-\tilde\varphi^2(f) + \tilde\varphi^2(f - \Delta F) = \frac{1}{\Delta F}
+\tilde\varphi^2[\ell] + \tilde\varphi^2[\ell - N_t/2] = \frac{2}{N_t}
 $$
 
 across each overlap region.
@@ -81,70 +78,21 @@ across each overlap region.
 
 ## The Atoms $\tilde g_{nm}$
 
-The Wilson-basis atom definition has three cases, matching the packed
-$(N_t,\, N_f+1)$ storage:
+Let $h=N_t/2$ and use periodic frequency indices modulo $N$. Define $C_{nm}=1$
+for even $n+m$ and $i$ otherwise. With $\kappa_m=1$ in the interior and
+$1/\sqrt2$ at DC and Nyquist, the unitary Fourier atoms are
 
 $$
-\tilde g_{nm}[\ell] = \frac{1}{\sqrt 2}
-\begin{cases}
-e^{-4\pi i n \ell / N_t}\, \tilde\varphi[\ell] & m = 0 \\[2pt]
-e^{-2\pi i n \ell / N_t}\Big(C_{nm}\, \tilde\varphi[\ell - m N_t/2] + C_{nm}^{*}\, \tilde\varphi[\ell + m N_t/2]\Big) & 0 < m < N_f \\[2pt]
-e^{-4\pi i n \ell / N_t}\Big(\tilde\varphi[\ell - N/2] + \tilde\varphi[\ell + N/2]\Big) & m = N_f
-\end{cases}
+\tilde g_{nm}[\ell]=\frac{\kappa_m}{\sqrt 2}(-1)^{nm}e^{-2\pi i n\ell/N_t}
+\left(C_{nm}\tilde\varphi[\ell-mh]+C_{nm}^*\tilde\varphi[\ell+mh]\right).
 $$
 
-Note the **doubled time-shift exponent** ($4\pi$ instead of $2\pi$) for the
-DC and Nyquist edge channels: those channels oscillate at twice the rate in
-$n$ because they see both positive and negative frequency copies of the
-window simultaneously.
-
-## The Phase Factor $C_{nm}$
-
-The interior channels use an alternating phase factor
-
-$$
-C_{nm} = \exp\!\left[i\tfrac{\pi}{4}\,(1 - (-1)^{n+m})\right]
-= \begin{cases} 1 & n+m \text{ even} \\ i & n+m \text{ odd} \end{cases}
-$$
-
-This is the **Wilson** part of the construction: it combines the
-positive- and negative-frequency windowed atoms at $\pm m N_t / 2$ into a
-single real, orthogonal pair. Without $C_{nm}$ the pairing would not yield
-real coefficients with the right orthogonality structure.
-
-The forward transform for the interior block can be written compactly as
-
-$$
-w_{nm} = \sqrt 2\, (-1)^{nm}\, \Re\!\left[C_{nm}^{*}\, x_m[n]\right]
-$$
-
-where $x_m[n]$ is the length-$N_t$ inverse FFT of the windowed spectral
-block at channel $m$. The $(-1)^{nm}$ checkerboard sign is what produces
-the alternating pattern visible across the coefficient grid.
-
-## Why Orthogonality Matters
-
-The interior atoms satisfy
-
-$$
-\sum_{\ell} \tilde g_{nm}^{*}[\ell]\, \tilde g_{pq}[\ell] = \delta_{np}\,\delta_{mq}
-$$
-
-**exactly** (to machine precision). This means each interior coefficient
-$w_{nm}$ measures the projection onto **one** localised time-frequency
-pattern, with no leakage from neighbours in the ideal sense. In practice:
-
-- one atom corresponds to one localised time-frequency cell
-- coefficients can be read independently
-- forward followed by inverse reconstructs the data to floating-point
-  roundoff
-- for stationary white noise the coefficient covariance is exactly
-  diagonal; for coloured stationary noise it is approximately diagonal,
-  with off-diagonal correlations decaying rapidly with $|n - n'|$ and
-  $|m - m'|$.
-
-The full packed array is overcomplete only at the DC and Nyquist edges,
-which together carry $N_t$ redundant real numbers.
+At the edges the two windows coincide. Odd $n+m$ gives zero, while even
+$n+m$ gives a unit-norm lobe. Each edge has $N_t/2$ nonzero atoms.
+For interiors, shifting to $\ell=mh+s$ cancels the global alternating sign
+against the carrier. The fast transform selects the real or imaginary part
+of the local inverse DFT, scaled by $\sqrt 2$ for an unnormalized sum on
+the unitary spectrum. This yields $N$ orthonormal coordinates in all.
 
 ## Atom Shift Animation
 
@@ -172,9 +120,9 @@ The shared helpers that define these pieces live in:
   discrete frequency grid
 - `wdm_transform.windows.cnm` — the phase factor $C_{nm}$
 - `wdm_transform.windows.gnmf` — the full atom $\tilde g_{nm}$ in the
-  three-case form above
+  periodic form above
 
-These helpers preserve their existing Meyer meaning. The separate
+The separate
 `wdm_transform.windows_gaussian.gaussian_unit` and `gaussian_window` helpers
 generate the modified-Gaussian samples on the host. For a dimensionless window
 $\Phi_\nu$ with channel spacing one, the complete Wilson identity is

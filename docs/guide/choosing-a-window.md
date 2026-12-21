@@ -6,7 +6,7 @@ particularly when separating narrow frequency features matters. Choose
 in time matters more. Gaussian gains time localization by spreading each atom
 over a wider frequency range, so the choice depends on your signal and noise.
 
-Both families use the same `WDM` object and coefficient grid. The Gaussian option
+Both families use the same `WDM` object and physical grid. Meyer stores packed unit coefficients and Gaussian retains the earlier grid and scaling. The Gaussian option
 implements the orthogonalized modified-Gaussian Wilson window (WDG) from
 [Noah Pearson et al. (2026)](https://arxiv.org/abs/2609.05601).
 It is an orthogonalized window rather than a Gaussian taper applied to the data.
@@ -23,13 +23,12 @@ It is an orthogonalized window rather than a Gaussian taper applied to the data.
 
 The top panel contains a chirp and an impulse at about 273 seconds. The two maps
 use the package defaults on the same grid (`nt=64`, `nf=128`, `dt=0.1 s`).
-They share one logarithmic color scale for squared coefficients divided by N;
-values below `1e-5` of the shared maximum use the display floor. Compare the
+The archived comparison used the earlier normalization. The current example scales only Gaussian powers by `1/N` to match Meyer units.
+Values below `1e-5` of the shared maximum use the display floor. Compare the
 impulse's horizontal spread and the chirp's frequency spread to see the tradeoff.
 Only frequencies from 0 to 1.5 Hz are shown. The
 [runnable example](../examples/gaussian_comparison.py) generates the plot and
-reports relative reconstruction errors of about `2.4e-14` for Meyer and
-`3.1e-12` for Gaussian.
+reports relative reconstruction errors for both families.
 
 This compares our default Meyer window (`a=1/3, d=1`) with default Gaussian
 (`nu=0.5, support=16`). The paper's main comparison uses a higher-order Meyer
