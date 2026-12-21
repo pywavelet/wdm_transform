@@ -1,9 +1,10 @@
 # Reconstruction And Inference
 
 WDM is useful only if it preserves the underlying signal content cleanly
-enough to reconstruct and analyse it. This package supports both, with
-exact closed-form inverses and a Whittle-style log-likelihood that lives
-naturally on the WDM grid.
+enough to reconstruct and analyse it. This package implements the forward
+and inverse transforms. PSD estimation and posterior sampling belong in
+downstream projects; the likelihood discussion below describes mathematical
+background for using the coefficients in those projects.
 
 ## Reconstruction Paths
 
@@ -129,15 +130,9 @@ approximation. A practical diagnostic is to whiten the data and check
 that the empirical WDM coefficient correlation matrix is approximately
 diagonal.
 
-## Worked Example
+## Transform Walkthrough
 
-A worked end-to-end example reproducing a LISA-like galactic-binary
-posterior using the WDM-Whittle likelihood lives in the executed
-walkthrough:
+The executed walkthrough demonstrates the transform API, reconstruction,
+plots, and timings:
 
 - [WDM Walkthrough](../examples/wdm_walkthrough.py)
-
-Under a shared stationary noise model the WDM and frequency-domain
-posteriors agree to within sub-percent Jensen–Shannon divergence on the
-1D marginals, which is the controlled-comparison check that the WDM basis
-change is not biasing inference.

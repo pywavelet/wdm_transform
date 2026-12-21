@@ -21,6 +21,16 @@ The public API centers on three objects:
 - `FrequencySeries`
 - `WDM`
 
+## Package scope
+
+This package provides transforms, reconstruction, window functions, backend
+support, and related signal-processing helpers. PSD estimation and
+application-specific statistical models belong in downstream projects.
+Examples here cover the transform API, window choices, benchmarks, and an
+optional [LISA galactic-binary comparison](docs/examples/lisa/README.md) using
+a fixed noise PSD. The LISA waveform and inference dependencies are installed
+separately from the package.
+
 ## Choose a window
 
 Use Meyer for compact frequency support and the lowest transform cost; try

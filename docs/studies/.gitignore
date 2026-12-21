@@ -1,7 +1,0 @@
-*.npz
-*.png
-*.log
-*.txt
-_cache
-
-lisa_venv

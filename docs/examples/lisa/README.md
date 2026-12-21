@@ -5,18 +5,16 @@ resolved LISA galactic binary (GB) give the same posterior whether the
 likelihood is evaluated in the frequency domain or in the WDM (Wilson–
 Daubechies–Meyer) time–frequency domain?**
 
-The headline result, over 100 independent injections with SNR drawn uniformly in
-[20, 45]:
+This is an optional application example for the transform package. It uses a
+fixed stationary LISA instrument-noise PSD and estimates source parameters;
+it does not fit or estimate the PSD. Its Fourier and WDM likelihoods use the
+same simulated data and noise model, with WDM coefficients obtained through
+the package's public subband API.
 
-- **Frequency and WDM posteriors are statistically identical** — the per-seed
-  Jensen–Shannon divergence (JSD) between the two domains' marginals is
-  ≈ 3 × 10⁻⁴ bits (median), ≤ 0.003 bits at the 95th percentile (0 = identical,
-  1 = disjoint).
-- **Runs converge reliably** — zero divergences in all 100 runs, and Rhat <
-  1.05 in every coordinate,
-
-In short: the WDM likelihood is a faithful drop-in for the frequency-domain
-Whittle likelihood for GB inference.
+The code supports one injection or a population comparison, and records
+posterior agreement, calibration and sampler diagnostics. Population result
+files are not included in this checkout, so previously reported numerical
+results have not been revalidated here.
 
 ---
 
@@ -148,6 +146,20 @@ band (which is auto-widened to contain the drift).
 
 ## How to run
 
+The waveform and inference dependencies are optional and are listed in
+`requirements.txt` beside this example. From the repository root, create a
+separate environment and install the local transform package plus those
+requirements:
+
+```bash
+uv venv docs/examples/lisa/lisa_venv
+uv pip install --python docs/examples/lisa/lisa_venv/bin/python -e ".[jax]" -r docs/examples/lisa/requirements.txt
+cd docs/examples/lisa
+```
+
+The default single-seed run uses two chains, 1500 warmup steps and 1000 draws
+per chain; it is an inference example rather than a fast transform smoke test.
+
 ```bash
 # one seed (writes outdir_gb/seed_0.json)
 lisa_venv/bin/python lisa_gb_study.py --seed 0
@@ -181,7 +193,6 @@ check; it also regenerates the PP plot.
 | `summarize_gb_study.py` | aggregate `outdir_gb/`: calibration + JSD + convergence + config check + PP plot |
 | `plot_gb_study.py` | per-seed data-overview figure, freq-vs-WDM corner (with prior overlay), population PP plot, JSD table |
 | `export_manuscript_data.py` | snapshot one demo seed's injection + posteriors and the all-seed ranks into the manuscript's `src/data/` (`lisa_gb_demo.npz`, `lisa_gb_pp.npz`) so the paper's figure scripts build without the GB waveform stack |
-| `eval_seeds.py` | quick in-process convergence sweep over a seed range (development tool) |
 | `lisa_common.py` | shared helpers: LISA TDI PSD, physical rFFT noise draw, posterior ranks |
 | `outdir_gb/` | per-seed `seed_N.json` (posterior summaries, thinned samples, diagnostics, config) and figures |
 
@@ -205,6 +216,9 @@ Study settings live in module-level constants in `lisa_gb_study.py`.
 
 ## Scope and caveats
 
+- **The WDM noise covariance is approximated as diagonal**, with variance
+  evaluated at each channel center. Agreement depends on the spectrum being
+  sufficiently smooth over the selected Meyer windows and on matched bands.
 - **Sky/orientation are fixed** at the injected values (follow-up after a search
   localizes the source). The study tests `(f0, fdot, A, phi0)` recovery and the
   freq-vs-WDM equivalence, **not** sky localization or marginalization over the

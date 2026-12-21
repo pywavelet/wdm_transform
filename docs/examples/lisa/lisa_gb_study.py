@@ -20,7 +20,7 @@ Sampling choices that make it robust:
   * Injected fdot drifts a few Fourier bins (physical, measurable, keeps the
     f0-fdot ridge short); the analysis band auto-widens to contain the drift.
 
-Run one seed:       python docs/studies/lisa/lisa_gb_study.py --seed 0
+Run one seed:       python docs/examples/lisa/lisa_gb_study.py --seed 0
 Run the population:  ./run_gb_study.sh 100   (then summarize_gb_study.py)
 
 """

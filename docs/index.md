@@ -10,8 +10,14 @@
 
 **A NumPy / JAX implementation of the Wilson–Daubechies–Meyer (WDM)
 wavelet-packet time-frequency transform, with exact closed-form forward
-and inverse, GPU-accelerated execution, and a Whittle-style likelihood
-for locally stationary inference.**
+and inverse, GPU-accelerated execution, and differentiable transforms
+for downstream analysis.**
+
+The package provides transforms, reconstruction, windows, and signal-processing
+helpers. PSD estimation, posterior sampling, and application-specific inference
+models belong in downstream projects. The examples cover the transform API,
+window comparisons, performance benchmarks, and an optional
+[LISA galactic-binary comparison](examples/lisa/README.md) with a fixed noise PSD.
 
 ![wdm-transform demo](_static/demo.gif)
 
@@ -43,8 +49,8 @@ assert np.allclose(recon.data, x, atol=1e-10)
 ```
 
 The coefficient array `wdm.coeffs` has shape $(\text{batch},\, N_t,\, N_f + 1)$ — a real
-time-frequency map that you can plot, slice, or feed straight into a
-WDM-Whittle likelihood.
+time-frequency map that you can plot, slice, or use in a downstream analysis
+with an appropriate coefficient-noise model.
 
 ## What Makes WDM Useful
 
@@ -54,9 +60,8 @@ WDM-Whittle likelihood.
   JAX backends.
 - **JAX/GPU backend** — ~35× faster than NumPy at $N = 10^6$, suitable
   for differentiable inference pipelines.
-- **WDM-Whittle likelihood** — a pixel-wise Gaussian likelihood that
-  naturally accommodates locally stationary noise without off-diagonal
-  covariance terms.
+- **Signal-processing helpers** — coefficient variance approximations and
+  noise-weighted inner products for downstream analyses.
 
 ## Where To Go Next
 
@@ -76,6 +81,13 @@ WDM-Whittle likelihood.
     Open in Colab in one click.
 
     [WDM Walkthrough](examples/wdm_walkthrough.py)
+
+- :material-orbit: **LISA application example**
+
+    Compare source inference in the Fourier and WDM domains using the same
+    simulated galactic binary and a fixed instrument-noise PSD.
+
+    [LISA Galactic-Binary Comparison](examples/lisa/README.md)
 
 - :material-api: **Reference**
 

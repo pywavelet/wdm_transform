@@ -7,8 +7,12 @@ docs_dir: docs
 site_dir: site
 
 exclude_docs: |
-  studies/**
   manuscript/**
+  examples/lisa/*.py
+  examples/lisa/*.sh
+  examples/lisa/requirements.txt
+  examples/lisa/lisa_venv/**
+  examples/lisa/outdir_*/**
   dev-notes.md
 
 theme:
@@ -71,8 +75,7 @@ plugins:
         - "examples/generate_benchmark_plot.py"
         - "examples/generate_wdm_assets.py"
         - "examples/wdm_walkthrough.ipynb"
-        - "studies/*.py"
-        - "studies/**/*.py"
+        - "examples/lisa/*.py"
       execute: true
       execute_ignore:
         - "benchmarks.ipynb"
@@ -108,6 +111,7 @@ nav:
       - Reconstruction And Inference: guide/reconstruction-and-inference.md
   - Tutorial & Walkthrough: examples/wdm_walkthrough.py
   - Backend Selection: examples/backend_selection.ipynb
+  - LISA Galactic Binary: examples/lisa/README.md
   - API Reference:
       - API Overview: guide/api-overview.md
       - Full Transform Functions: reference/api.md
