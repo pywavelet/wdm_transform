@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 from wdm_transform import (
-    TimeSeries,
     WDM,
+    TimeSeries,
+    get_backend,
     matched_filter_snr_rfft,
     matched_filter_snr_wdm,
     noise_characteristic_strain,
@@ -35,12 +36,36 @@ def test_matched_filter_snr_rfft_matches_manual_one_sided_formula() -> None:
     np.testing.assert_allclose(snr, expected)
 
 
-def test_matched_filter_snr_rfft_returns_zero_when_df_is_undefined() -> None:
-    coeffs = np.array([0.0 + 0.0j, 1.0 + 0.0j], dtype=np.complex128)
-    freqs = np.array([0.0, 1.0], dtype=float)
-    noise_psd = np.array([1.0, 1.0], dtype=float)
+@pytest.mark.parametrize("n", [2, 63, 64])
+def test_rfft_endpoint_weights_and_dc_exclusion(n):
+    dt = 0.3
+    k = np.arange(n)
+    # An odd record ends in a conjugate pair. An even record ends at Nyquist.
+    x = 3 + np.cos(2 * np.pi * (n // 2) * k / n)
+    coeffs = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(n, dt)
+    psd = np.full_like(freqs, 2 * dt)
+    psd[0] = np.nan
+    snr = matched_filter_snr_rfft(coeffs, psd, freqs, dt=dt)
+    np.testing.assert_allclose(snr, np.linalg.norm(x - x.mean()), rtol=1e-13)
+    hc = rfft_periodogram_characteristic_strain(coeffs, freqs, dt)
+    assert hc[0] == 0
+    # Integrating the one-sided periodogram recovers the time-domain variance.
+    np.testing.assert_allclose(np.sum(hc[1:] ** 2 / freqs[1:]) / (n * dt), x.var())
 
-    assert matched_filter_snr_rfft(coeffs, noise_psd, freqs, dt=0.5) == 0.0
+
+def test_rfft_crop_below_nyquist_keeps_full_pair_weight():
+    freqs = np.fft.rfftfreq(64, 1.0)[:-1]
+    coeffs = np.zeros_like(freqs)
+    coeffs[-1] = 1.0
+    snr = matched_filter_snr_rfft(coeffs, np.ones_like(freqs), freqs, dt=1.0)
+    np.testing.assert_allclose(snr**2, 4 / 64)
+
+
+def test_rfft_invalid_positive_frequency_psd_raises():
+    freqs = np.fft.rfftfreq(4)
+    with pytest.raises(ValueError, match="finite and positive"):
+        matched_filter_snr_rfft(np.ones(3), np.array([np.nan, 1, 0]), freqs, dt=1)
 
 
 def test_matched_filter_snr_wdm_matches_diagonal_inner_product() -> None:
@@ -78,6 +103,53 @@ def test_wdm_inner_product_skips_nan_edge_channels() -> None:
 def test_wdm_inner_product_rejects_shape_mismatch() -> None:
     with pytest.raises(ValueError):
         wdm_inner_product(np.ones((2, 2)), np.ones((2, 3)), np.ones((2, 2)))
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, np.inf, -np.inf, np.nan])
+def test_invalid_noise_weights_raise_eagerly(backend, bad):
+    # The edge PSDs are irrelevant. An unphysical interior PSD is an error.
+    psd = backend.asarray([np.nan, 1.0, bad, 1.0, np.nan])
+    with pytest.raises(ValueError, match="finite and positive"):
+        wdm_noise_variance(psd, nt=4, nf=4, dt=0.5)
+    x = backend.asarray([1.0, 2.0])
+    var = backend.asarray([1.0, bad])
+    if np.isnan(bad):
+        # Only a NaN supplied directly in the variance marks an explicit mask.
+        np.testing.assert_allclose(wdm_inner_product(x, x, var), 1.0)
+    else:
+        with pytest.raises(ValueError, match="finite and positive"):
+            wdm_inner_product(x, x, var)
+
+
+def test_traced_invalid_psd_is_never_treated_as_a_mask():
+    jax = pytest.importorskip("jax")
+
+    xp = get_backend("jax").xp
+    x = xp.ones((4, 4))
+
+    @jax.jit
+    def evaluate(psd, dt):
+        var = wdm_noise_variance(psd, nt=4, nf=4, dt=dt)
+        return var, wdm_inner_product(x, x, var)
+
+    base = xp.array([xp.nan, 1.0, 1.0, 1.0, xp.nan])
+    valid, norm = evaluate(base, 0.5)
+    np.testing.assert_allclose(norm, 12.0)
+    assert xp.isnan(evaluate(base, 0.0)[1])
+    for bad in [0.0, -1.0, xp.inf, -xp.inf, xp.nan]:
+        var, value = evaluate(base.at[2].set(bad), 0.5)
+        np.testing.assert_array_equal(var[:, 2], 0.0)
+        assert xp.isnan(value)
+        direct = jax.jit(wdm_inner_product)(x, x, valid.at[:, 2].set(bad))
+        if np.isnan(bad):
+            np.testing.assert_allclose(direct, 8.0)
+        else:
+            assert xp.isnan(direct)
+
+    masked = x.at[:, 0].set(xp.nan)
+    grad = jax.jit(jax.grad(lambda y: wdm_inner_product(y, y, valid)))(masked)
+    np.testing.assert_array_equal(grad[:, 0], 0.0)
+    np.testing.assert_array_equal(grad[:, 1:], 2.0)
 
 
 def test_matched_filter_snr_wdm_is_sqrt_of_self_inner_product() -> None:
@@ -139,7 +211,9 @@ def test_characteristic_strain_helpers_match_manual_definitions() -> None:
             2.0 * freqs[2] * abs(dt * coeffs[2]),
         ]
     )
-    expected_h_n = np.array([0.0, np.sqrt(freqs[1] * noise_psd[1]), np.sqrt(freqs[2] * noise_psd[2])])
+    expected_h_n = np.array(
+        [0.0, np.sqrt(freqs[1] * noise_psd[1]), np.sqrt(freqs[2] * noise_psd[2])]
+    )
 
     np.testing.assert_allclose(h_c, expected_h_c)
     np.testing.assert_allclose(h_n, expected_h_n)
