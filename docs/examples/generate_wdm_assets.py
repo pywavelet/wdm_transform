@@ -26,7 +26,7 @@ from matplotlib.colors import LogNorm
 from scipy.signal import chirp
 
 from wdm_transform import TimeSeries, get_backend
-from wdm_transform.windows import cnm, gnmf, phi_unit, phi_window
+from wdm_transform.windows import gnmf, phi_unit
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,44 +99,17 @@ def _forward_columns(
     a: float,
     d: float,
 ) -> np.ndarray:
-    backend = get_backend()
-    xp = backend.xp
-    narr = xp.arange(nt)
-    half = nt // 2
-    n_total = nt * nf
-    x_fft = np.fft.fft(data.astype(np.complex128))
-    window = np.asarray(phi_window(backend, nt, nf, dt, a, d), dtype=np.complex128)
-    coeffs = np.zeros((nt, nf + 1), dtype=float)
-
-    block = x_fft[1:half] * window[1:half]
-    larr = np.arange(1, half)
-    coeffs[:, 0] = np.real(
-        np.sum(
-            np.exp(4j * np.pi * larr[None, :] * narr[:, None] / nt) * block[None, :],
-            axis=1,
-        )
-        + x_fft[0] * window[0] / 2.0
-    ) / (nt * nf)
-
-    for m in range(1, nf):
-        phase = np.conjugate(np.asarray(cnm(backend, narr, m)))
-        block = np.concatenate(
-            [x_fft[m * half:(m + 1) * half], x_fft[(m - 1) * half:m * half]]
-        )
-        packet = np.fft.ifft(block * window)
-        coeffs[:, m] = (np.sqrt(2.0) / nf) * np.real(phase * packet)
-
-    block = x_fft[n_total // 2 - half:n_total // 2] * window[-half:]
-    larr = np.arange(n_total // 2 - half, n_total // 2)
-    coeffs[:, nf] = np.real(
-        np.sum(
-            np.exp(4j * np.pi * larr[None, :] * narr[:, None] / nt) * block[None, :],
-            axis=1,
-        )
-        + x_fft[n_total // 2] * window[0] / 2.0
-    ) / (nt * nf)
-
-    return coeffs
+    """Project each physical channel directly for this small animation."""
+    backend = get_backend("numpy")
+    freqs = np.fft.fftfreq(nt * nf, dt)
+    x_fft = np.fft.fft(data, norm="ortho")
+    return np.array([
+        [
+            np.vdot(gnmf(backend, n, m, freqs, nf * dt, nf, a, d), x_fft).real
+            for m in range(nf + 1)
+        ]
+        for n in range(nt)
+    ])
 
 
 def make_phi_parameter_comparison_png() -> None:
@@ -248,7 +221,7 @@ def make_freq_packetization_gif() -> None:
     n_total = nt * nf
     signal = _chirp_signal(n_total, dt)
     series = TimeSeries(signal, dt=dt)
-    coeffs_full = np.asarray(series.to_wdm(nt=nt, a=a, d=d).coeffs)
+    coeffs_full = np.asarray(series.to_wdm(nt=nt, a=a, d=d).grid[0])
     coeffs_manual = _forward_columns(signal, nt=nt, nf=nf, dt=dt, a=a, d=d)
 
     if not np.allclose(coeffs_manual, coeffs_full, rtol=1e-10, atol=1e-12):
@@ -296,7 +269,7 @@ def make_freq_packetization_gif() -> None:
         cmap="Reds",
         norm=norm,
     )
-    ax_grid.set_title("Packed WDM grid filling one frequency channel at a time")
+    ax_grid.set_title("Physical WDM grid filling one frequency channel at a time")
     ax_grid.set_xlabel("time bin n")
     ax_grid.set_ylabel("channel m")
     fig.colorbar(grid_im, ax=ax_grid, pad=0.01, label=r"$|W[n,m]|$")
@@ -324,7 +297,7 @@ def make_freq_packetization_gif() -> None:
         column_line.set_ydata(coeffs_full[:, m])
         ax_col.set_title(f"Coefficient column for channel m={m}")
         grid_im.set_data(np.abs(coeffs_partial).T + 1e-12)
-        ax_grid.set_title(f"Packed WDM grid after filling channels 0..{m}")
+        ax_grid.set_title(f"Physical WDM grid after filling channels 0..{m}")
         return window_line, column_line, grid_im
 
     anim = animation.FuncAnimation(
@@ -358,7 +331,7 @@ def make_basis_atom_shift_gif() -> None:
     atom_times = []
     for n in range(nt):
         atom_f = np.asarray(gnmf(backend, n, m_fixed, freqs, dt_block, nf, a, d))
-        atom_t = np.fft.ifft(atom_f)
+        atom_t = np.fft.ifft(atom_f, norm="ortho")
         atom_freqs.append(np.abs(atom_f[positive]))
         atom_times.append(atom_t)
 
@@ -437,7 +410,7 @@ def make_channel_shift_gif() -> None:
     dt = 1.0 / 256.0
     a = 1.0 / 3.0
     d = 1.0
-    n_fixed = 7
+    n_fixed = 6  # Even so both edge atoms are present.
 
     n_total = nt * nf
     dt_block = nf * dt
@@ -450,7 +423,7 @@ def make_channel_shift_gif() -> None:
     atom_times = []
     for m in range(nf + 1):
         atom_f = np.asarray(gnmf(backend, n_fixed, m, freqs, dt_block, nf, a, d))
-        atom_t = np.fft.ifft(atom_f)
+        atom_t = np.fft.ifft(atom_f, norm="ortho")
         atom_freqs.append(np.abs(atom_f[positive]))
         atom_times.append(atom_t)
 

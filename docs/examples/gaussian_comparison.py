@@ -43,16 +43,21 @@ for name, coeffs in results.items():
     print(f"  relative L2 reconstruction error: {errors[name]:.3e}")
 
 # %% [markdown]
-# The images show squared coefficients divided by N. They share shape and
-# coordinates, but each projects onto its own basis. Compact subband functions
+# The images show contributions to time-domain energy. The Meyer grid
+# has structural zeros at odd edge rows. Modified Gaussian retains its
+# duplicated edges and unnormalised FFT convention, so only its squared
+# coefficients need division by N. Compact subband functions
 # accept the same window settings and use a wider frequency margin for Gaussian.
 # Channel-center colored-noise PSD approximations require separate covariance
 # validation for this wider frequency window.
 
 # %%
 powers = {
-    name: np.asarray(coeffs.coeffs[0]) ** 2 / n for name, coeffs in results.items()
+    "meyer": np.asarray(meyer.grid[0]) ** 2,
+    "gaussian": np.asarray(gaussian.grid[0]) ** 2 / n,
 }
+for power in powers.values():
+    np.testing.assert_allclose(power.sum(), np.dot(signal, signal), rtol=1e-10)
 maximum = max(float(np.max(p)) for p in powers.values())
 norm = LogNorm(vmin=maximum * 1e-5, vmax=maximum)
 fig, axes = plt.subplots(3, 1, figsize=(10, 8), constrained_layout=True)
@@ -73,7 +78,7 @@ for ax, (name, coeffs) in zip(axes[1:], results.items(), strict=True):
         ylim=(0.0, 1.5),
         title=f"{name.capitalize()} — relative L2 error {errors[name]:.2e}",
     )
-fig.colorbar(mesh, ax=list(axes[1:]), label="Squared coefficient / N")
+fig.colorbar(mesh, ax=list(axes[1:]), label="Contribution to signal energy")
 
 outdir = Path(os.environ.get("WDM_EXAMPLE_OUTDIR", "test_output/gaussian_comparison"))
 outdir.mkdir(parents=True, exist_ok=True)

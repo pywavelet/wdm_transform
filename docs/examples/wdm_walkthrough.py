@@ -12,7 +12,7 @@
 # %% [markdown]
 # # WDM Walkthrough
 #
-# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/main/docs/examples/wdm_walkthrough.ipynb)
+# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pywavelet/wdm_transform/blob/revision/orthonormal-packed-wdm/docs/examples/wdm_walkthrough.ipynb)
 #
 # This notebook provides a quick walkthrough of the WDM transform API. It demonstrates how to
 #
@@ -39,7 +39,7 @@ if "google.colab" in sys.modules:
             "pip",
             "install",
             "-q",
-            "git+https://github.com/pywavelet/wdm_transform.git",
+            "git+https://github.com/pywavelet/wdm_transform.git@7c5a44f02e75cbbc963900943214e9b94bf69561",
         ],
         check=True,
     )
@@ -62,12 +62,18 @@ recovered = coeffs.to_time_series()
 
 max_abs_error = np.max(np.abs(recovered.data - series.data))
 coeff_shape = coeffs.shape
+assert coeff_shape == (1, nt, nf)
+assert coeffs.grid.shape == (1, nt, nf + 1)
+np.testing.assert_allclose(np.sum(coeffs.coeffs**2), np.sum(signal**2))
 
 print(f"WDM coefficient shape: {coeff_shape}")
 print(f"Max abs reconstruction error: {max_abs_error:.3e}")
 
 # %% [markdown]
-# The same packed coefficients can also be reconstructed back into the FFT domain:
+# The leading axis is the batch. In column zero, rows 2k and 2k+1 store
+# DC and Nyquist at physical time 2k. Columns 1 to nf-1 store the interior.
+# Plotting uses `coeffs.grid`, where odd rows of both edge channels are zero.
+# We can also reconstruct the original FFT from the packed coefficients.
 
 # %%
 original_fft = series.to_frequency_series()
@@ -88,7 +94,7 @@ series.to_frequency_series().plot(ax=axes[1], color="tab:red")
 axes[1].set_title("FFT Magnitude")
 
 coeffs.plot(ax=axes[2])
-axes[2].set_title("Packed WDM Grid")
+axes[2].set_title("WDM physical channels")
 
 fig.tight_layout()
 
