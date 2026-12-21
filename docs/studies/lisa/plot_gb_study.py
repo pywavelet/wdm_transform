@@ -115,9 +115,9 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     ax2.yaxis.set_major_locator(LogLocator(numticks=7))
     ax2.minorticks_on()
     ax2.text(0.02, 0.97, "(b)", transform=ax2.transAxes, **panel)
-    for axis in (ax, ax2):
-        axis.set_axisbelow(True)
-        axis.grid(which="both", linestyle=":", linewidth=0.6, alpha=0.35)
+    ax.set_axisbelow(True)
+    ax.grid(which="both", linestyle=":", linewidth=0.6, alpha=0.35)
+    ax2.grid(False, which="both")
 
     # (c) WDM time-frequency source-band zoom, whitened to ~unit noise.
     ax3 = fig.add_subplot(bottom_gs[1])
