@@ -46,7 +46,7 @@ def test_wdm_time_roundtrip(backend_name: str, backend: Backend) -> None:
     coeffs = WDM.from_time_series(backend_series, nt=nt, a=1.0 / 3.0, backend=backend)
     recovered = coeffs.to_time_series()
 
-    assert coeffs.coeffs.shape == (1, nt, nf + 1)
+    assert coeffs.coeffs.shape == (1, nt, nf)
     np.testing.assert_allclose(
         np.asarray(coeffs.coeffs),
         np.asarray(numpy_coeffs.coeffs),
@@ -98,7 +98,7 @@ def test_batched_jax_time_roundtrip_matches_stacked_single_series() -> None:
     ], axis=0)
 
     assert coeffs.batch_size == 3
-    assert coeffs.coeffs.shape == (3, nt, nf + 1)
+    assert coeffs.coeffs.shape == (3, nt, nf)
     np.testing.assert_allclose(np.asarray(coeffs.coeffs), expected_coeffs, atol=1e-10, rtol=1e-10)
     np.testing.assert_allclose(np.asarray(recovered.data), batched_samples, atol=1e-10, rtol=1e-10)
 
@@ -137,7 +137,7 @@ def test_batched_jax_batch_size_one_roundtrip() -> None:
 
     assert batched.batch_size == 1
     assert coeffs.batch_size == 1
-    assert coeffs.shape == (1, nt, nf + 1)
+    assert coeffs.shape == (1, nt, nf)
     np.testing.assert_allclose(np.asarray(recovered.data), np.asarray(batched.data), atol=1e-10, rtol=1e-10)
 
 
@@ -156,7 +156,7 @@ def test_batched_numpy_time_roundtrip_matches_stacked_single_series() -> None:
     ], axis=0)
 
     assert coeffs.batch_size == 3
-    assert coeffs.coeffs.shape == (3, nt, nf + 1)
+    assert coeffs.coeffs.shape == (3, nt, nf)
     np.testing.assert_allclose(np.asarray(coeffs.coeffs), expected_coeffs, atol=1e-10, rtol=1e-10)
     np.testing.assert_allclose(np.asarray(recovered.data), batched_samples, atol=1e-10, rtol=1e-10)
 
@@ -189,7 +189,7 @@ def test_batched_numpy_batch_size_one_roundtrip() -> None:
 
     assert batched.batch_size == 1
     assert coeffs.batch_size == 1
-    assert coeffs.shape == (1, nt, nf + 1)
+    assert coeffs.shape == (1, nt, nf)
     np.testing.assert_allclose(np.asarray(recovered.data), np.asarray(batched.data), atol=1e-10, rtol=1e-10)
 
 
@@ -208,7 +208,7 @@ def test_batched_cupy_matches_stacked_single_series() -> None:
         for row in batched_samples
     ], axis=0)
 
-    assert coeffs.coeffs.shape == (3, nt, nf + 1)
+    assert coeffs.coeffs.shape == (3, nt, nf)
     np.testing.assert_allclose(np.asarray(coeffs.coeffs), expected_coeffs, atol=1e-10, rtol=1e-10)
     np.testing.assert_allclose(np.asarray(recovered.data), batched_samples, atol=1e-10, rtol=1e-10)
 
@@ -254,7 +254,7 @@ def test_batched_plot_methods_create_one_axis_per_batch_element() -> None:
 
     time_series = TimeSeries(np.zeros((2, 16)), dt=0.25)
     freq_series = FrequencySeries(np.zeros((2, 16), dtype=complex), df=0.25)
-    wdm = WDM(np.zeros((2, 4, 5)), dt=0.25, backend="numpy")
+    wdm = WDM(np.zeros((2, 4, 4)), dt=0.25, backend="numpy")
 
     fig, axes = time_series.plot()
     assert len(np.ravel(axes)) == 2
@@ -279,7 +279,7 @@ def test_singleton_plot_methods_return_one_element_axes_arrays() -> None:
 
     time_series = TimeSeries(np.zeros(16), dt=0.25)
     freq_series = FrequencySeries(np.zeros(16, dtype=complex), df=0.25)
-    wdm = WDM(np.zeros((4, 5)), dt=0.25, backend="numpy")
+    wdm = WDM(np.zeros((4, 4)), dt=0.25, backend="numpy")
 
     fig, axes = time_series.plot()
     assert np.asarray(axes).shape == (1,)

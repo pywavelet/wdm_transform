@@ -7,7 +7,7 @@ import pytest
 import time
 from importlib.util import find_spec
 
-from wdm_transform import TimeSeries, WDM
+from wdm_transform import TimeSeries, WDM, pack_wdm
 from wdm_transform.backends import get_backend
 from wdm_transform.transforms import (
     from_freq_to_wdm_band,
@@ -100,7 +100,7 @@ def _sinusoid_wdm_analytic(
     coeffs = np.zeros((nt, nf + 1), dtype=np.complex128)
     narr = np.arange(nt)
     m0 = int(2.0 * l0 / nt)
-    coeffs[:, m0] = amplitude * ntot / (2j) * (
+    coeffs[:, m0] = amplitude * np.sqrt(ntot) * (-1)**(narr * m0) / (2j) * (
         np.exp(1j * phase + 2j * np.pi * narr * l0 / nt)
         * _filter_h_analytic(l0, narr, nt)
         - np.exp(-1j * phase - 2j * np.pi * narr * l0 / nt)
@@ -152,7 +152,7 @@ def _wdm_block_analysis_matrix(
             a=a,
             d=1.0,
             dt=dt,
-            backend="numpy",
+            backend="numpy", layout="grid",
         )[0, :, mmin:mmin + nf_sub_wdm]
         matrix[:, idx] = coeffs.reshape(-1)
     return matrix
@@ -307,7 +307,7 @@ def _forward_subband_result(
         expected_mmin=expected_mmin,
         expected_nf_sub=expected_nf_sub,
         full_spectrum=one_sided,
-        full_wdm_slice=np.asarray(full_wdm.coeffs)[0, :, expected_mmin:expected_mmin + expected_nf_sub],
+        full_wdm_slice=np.asarray(full_wdm.grid)[0, :, expected_mmin:expected_mmin + expected_nf_sub],
     )
 
 
@@ -510,7 +510,7 @@ def test_lisa_style_local_frequency_band_matches_expected_wdm_slice() -> None:
     assert coeffs.shape == (NT, band_stop - band_start)
     np.testing.assert_allclose(
         coeffs,
-        np.asarray(full_wdm.coeffs)[0, :, band_start:band_stop],
+        np.asarray(full_wdm.grid)[0, :, band_start:band_stop],
         atol=1e-10,
         rtol=1e-10,
     )
@@ -556,7 +556,7 @@ def test_full_wdm_matches_analytic_sinusoid_formula() -> None:
     )
 
     np.testing.assert_allclose(
-        np.asarray(full_wdm.coeffs)[0],
+        np.asarray(full_wdm.grid)[0],
         np.real(analytic),
         atol=1e-10,
         rtol=1e-10,
@@ -583,8 +583,8 @@ def test_inverse_subband_matches_full_frequency_slice(
         + 0.05 * np.sin(2.0 * np.pi * times * 0.31)
     )
     full_wdm = WDM.from_time_series(TimeSeries(signal, dt=DT), nt=NT)
-    coeffs = np.zeros_like(np.asarray(full_wdm.coeffs)[0])
-    coeffs[:, mmin:mmin + nf_sub_wdm] = np.asarray(full_wdm.coeffs)[0, :, mmin:mmin + nf_sub_wdm]
+    coeffs = np.zeros_like(np.asarray(full_wdm.grid)[0])
+    coeffs[:, mmin:mmin + nf_sub_wdm] = np.asarray(full_wdm.grid)[0, :, mmin:mmin + nf_sub_wdm]
 
     reconstructed, kmin = inverse_wdm_subband(
         coeffs[:, mmin:mmin + nf_sub_wdm],
@@ -595,7 +595,7 @@ def test_inverse_subband_matches_full_frequency_slice(
         ntimes_wdm=NT,
     )
     expected = full_wdm.__class__(
-        coeffs=coeffs,
+        coeffs=pack_wdm(coeffs),
         dt=DT,
         a=full_wdm.a,
         d=full_wdm.d,
@@ -756,7 +756,7 @@ def test_chirping_binary_subband_diagnostics_plot(outdir) -> None:
     recovered_full = _one_sided_full_spectrum(recovered_kmin, recovered)
     full_band_coeffs = np.full((NT, NF + 1), np.nan, dtype=float)
     full_band_coeffs[:, mmin:mmin + coeffs.shape[1]] = np.abs(coeffs)
-    full_wdm_abs = np.abs(np.asarray(full_wdm.coeffs)[0])
+    full_wdm_abs = np.abs(np.asarray(full_wdm.grid)[0])
     wdm_vmin = 0.0
     wdm_vmax = float(np.nanmax(full_wdm_abs))
     fig, axes = plt.subplots(4, 1, figsize=(10, 16), constrained_layout=True)

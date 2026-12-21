@@ -10,27 +10,27 @@ from wdm_transform import FrequencySeries, TimeSeries, WDM
 
 class TestWDMValidation:
     def test_odd_nt_raises(self) -> None:
-        # shape (3, 5) → nt=3 (odd), nf=4 (5-1)
-        data = np.zeros((3, 5), dtype=float)
+        # shape (3, 4) → nt=3 (odd), nf=4
+        data = np.zeros((3, 4), dtype=float)
         with pytest.raises(ValueError, match="nt and nf must both be even"):
             WDM(coeffs=data, dt=1.0)
 
     def test_odd_nf_raises(self) -> None:
-        # shape (4, 4) → nt=4, nf=3 (4-1, odd)
-        data = np.zeros((4, 4), dtype=float)
+        # shape (4, 3) → nt=4, nf=3 (odd)
+        data = np.zeros((4, 3), dtype=float)
         with pytest.raises(ValueError, match="nt and nf must both be even"):
             WDM(coeffs=data, dt=1.0)
 
     def test_bad_window_parameter_raises(self) -> None:
-        # shape (4, 5) → nt=4, nf=4
-        data = np.zeros((4, 5), dtype=float)
+        # shape (4, 4) → nt=4, nf=4
+        data = np.zeros((4, 4), dtype=float)
         with pytest.raises(ValueError, match="a must be in"):
             WDM(coeffs=data, dt=1.0, a=0.0)
         with pytest.raises(ValueError, match="a must be in"):
             WDM(coeffs=data, dt=1.0, a=0.5)
 
     def test_negative_dt_raises(self) -> None:
-        data = np.zeros((4, 5), dtype=float)
+        data = np.zeros((4, 4), dtype=float)
         with pytest.raises(ValueError, match="dt must be positive"):
             WDM(coeffs=data, dt=-1.0)
 
@@ -54,17 +54,17 @@ class TestWDMValidation:
 
 
 class TestWDMShape:
-    def test_shape_is_nt_nf_plus_one(self) -> None:
+    def test_shape_is_nt_nf(self) -> None:
         nt, nf, dt = 32, 32, 1.1
         n_total = nt * nf
         signal = np.sin(2.0 * np.pi * np.arange(n_total) * dt * 0.08)
         series = TimeSeries(signal, dt=dt)
         w = WDM.from_time_series(series, nt=nt)
-        assert w.coeffs.shape == (1, nt, nf + 1)
+        assert w.coeffs.shape == (1, nt, nf)
         assert w.nt == nt
         assert w.nf == nf
         assert w.batch_size == 1
-        assert w.shape == (1, nt, nf + 1)
+        assert w.shape == (1, nt, nf)
 
     def test_coeffs_are_real(self) -> None:
         nt, nf, dt = 32, 32, 1.1
@@ -77,7 +77,7 @@ class TestWDMShape:
 
 class TestWDMRepr:
     def test_repr_is_compact(self) -> None:
-        data = np.zeros((4, 5), dtype=float)  # nt=4, nf=4
+        data = np.zeros((4, 4), dtype=float)  # nt=4, nf=4
         r = repr(WDM(coeffs=data, dt=0.5))
         assert "batch_size=1" in r
         assert "nt=4" in r
@@ -130,14 +130,14 @@ class TestEdgeChannelAccessors:
         signal = np.sin(2.0 * np.pi * np.arange(n_total) * dt * 0.08)
         series = TimeSeries(signal, dt=dt)
         w = WDM.from_time_series(series, nt=nt)
-        np.testing.assert_array_equal(w.dc_channel, w.coeffs[..., 0])
-        np.testing.assert_array_equal(w.nyquist_channel, w.coeffs[..., nf])
+        np.testing.assert_array_equal(w.dc_channel, w.coeffs[..., ::2, 0])
+        np.testing.assert_array_equal(w.nyquist_channel, w.coeffs[..., 1::2, 0])
 
     def test_batched_edge_channel_accessors(self) -> None:
-        coeffs = np.zeros((3, 4, 5), dtype=float)
+        coeffs = np.zeros((3, 4, 4), dtype=float)
         w = WDM(coeffs=coeffs, dt=1.0)
-        np.testing.assert_array_equal(w.dc_channel, coeffs[..., 0])
-        np.testing.assert_array_equal(w.nyquist_channel, coeffs[..., -1])
+        np.testing.assert_array_equal(w.dc_channel, coeffs[..., ::2, 0])
+        np.testing.assert_array_equal(w.nyquist_channel, coeffs[..., 1::2, 0])
 
 
 class TestBatchedBackendValidation:
@@ -146,7 +146,7 @@ class TestBatchedBackendValidation:
         coeffs = WDM.from_time_series(TimeSeries(batched, dt=1.0), nt=32, backend="numpy")
         recovered = coeffs.to_time_series()
 
-        assert coeffs.coeffs.shape == (3, 32, 5)
+        assert coeffs.coeffs.shape == (3, 32, 4)
         np.testing.assert_allclose(recovered.data, batched, atol=1e-12, rtol=1e-12)
 
         freq_coeffs = WDM.from_frequency_series(
@@ -154,7 +154,7 @@ class TestBatchedBackendValidation:
             nt=32,
             backend="numpy",
         )
-        assert freq_coeffs.coeffs.shape == (3, 32, 5)
+        assert freq_coeffs.coeffs.shape == (3, 32, 4)
 
 
 class TestFromFrequencySeries:

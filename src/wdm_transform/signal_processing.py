@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .windows import validate_transform_shape
+
 
 def rfft_characteristic_strain(
     coeffs: np.ndarray,
@@ -87,16 +89,16 @@ def wdm_inner_product(
 
         <a, b> = sum_{n,m} w_a[n,m] * w_b[n,m] / sigma^2[n,m]
 
-    NaN entries in ``noise_var`` (used to flag rank-deficient DC/Nyquist
-    columns) are excluded from the sum.  Callers may therefore pass the full
-    ``(nt, nf+1)`` arrays returned by :func:`wdm_noise_variance` directly;
-    the edge channels will be skipped automatically.
+    NaN entries flag excluded coordinates. By default wdm_noise_variance
+    masks column zero, which contains both independent Meyer edges.
     """
     a = np.asarray(coeffs_a, dtype=float)
     b = np.asarray(coeffs_b, dtype=float)
     var = np.asarray(noise_var, dtype=float)
     if a.shape != b.shape:
         raise ValueError("coeffs_a and coeffs_b must have matching shapes.")
+    if np.broadcast_shapes(a.shape, var.shape) != a.shape:
+        raise ValueError("noise_var must broadcast to the coefficient shape.")
     mask = np.isfinite(var) & (var > 0)
     return float(np.sum(np.where(mask, a * b / np.where(mask, var, 1.0), 0.0)))
 
@@ -120,63 +122,33 @@ def wdm_noise_variance(
     nt: int,
     nf: int,
     dt: float,
+    layout: str | None = None,
+    window: str = "meyer",
 ) -> np.ndarray:
-    """Diagonal WDM noise variance for interior channels.
+    """Interior pixel variances from a one-sided PSD on nf+1 channel centres.
 
-    For stationary noise with one-sided PSD ``S(f)``, the per-pixel WDM
-    coefficient variance under the discrete-FFT normalisation used here is
+    Meyer uses S(f_m)/(2 dt), exact for white noise. The diagonal approximation
+    requires validation when the spectrum varies across a window. Both edge
+    channels are masked by policy (NaN), in packed column zero or in both outer
+    columns for layout="grid". Physical edge coefficients have unit norm.
 
-        sigma^2_{nm} = N * S(f_m) / (2 * dt)   for  1 <= m <= nf - 1
-
-    where ``N = nt * nf``.
-
-    This channel-center PSD approximation does not integrate the selected
-    window's spectral weights. It is not a calibrated colored-noise covariance
-    model for Gaussian Wilson coefficients: their broader frequency support
-    can mix different PSD values and generate correlations. For white noise,
-    the same interior variance follows from the tested tight-frame identity,
-    up to finite-support error. Colored-noise likelihood accuracy requires
-    separate validation for the chosen window and support.
-
-    The DC (m=0) and Nyquist (m=nf) edge channels are returned as ``NaN``.
-    Those channels are overcomplete (rank-deficient) and must be excluded from
-    any diagonal-Whittle SNR or likelihood sum.  :func:`matched_filter_snr_wdm`
-    skips NaN entries automatically, so callers can pass the full arrays
-    returned by this function without manual slicing.
-
-    Parameters
-    ----------
-    noise_psd:
-        One-sided physical PSD sampled at the WDM channel frequencies
-        ``f_m = m * Delta_F`` for ``m = 0, 1, …, nf``; shape ``(nf + 1,)``.
-    nt, nf:
-        WDM grid dimensions.
-    dt:
-        Sampling interval of the underlying time series.
-
-    Returns
-    -------
-    sigma2 : ndarray, shape ``(nt, nf + 1)``
-        Per-pixel WDM variance, with DC (column 0) and Nyquist (column nf)
-        set to ``NaN`` as a deliberate guardrail against including the
-        rank-deficient edge channels in sums.
+    Explicit window="gaussian" retains the historical grid, factor nt*nf and
+    masked redundant edges. Its broader window requires separate validation.
     """
-    if nt <= 0:
-        raise ValueError("nt must be positive.")
-    if nf <= 0:
-        raise ValueError("nf must be positive.")
+    validate_transform_shape(nt, nf)
     if dt <= 0:
         raise ValueError("dt must be positive.")
+    if window not in ("meyer", "gaussian") or layout not in (None, "grid", "packed"):
+        raise ValueError("Unknown window or layout.")
+    if window == "gaussian" and layout == "packed":
+        raise ValueError("The modified Gaussian transform requires grid layout.")
     psd = np.asarray(noise_psd, dtype=float)
-    if psd.shape[-1] != nf + 1:
-        raise ValueError(
-            f"noise_psd must have length nf+1 = {nf + 1}, got {psd.shape[-1]}."
-        )
-    N = nt * nf
-    var_row = N * psd / (2.0 * dt)
-    out = np.broadcast_to(var_row[None, :], (nt, nf + 1)).copy()
-    out[:, 0] = np.nan
-    out[:, nf] = np.nan
+    if psd.shape != (nf + 1,):
+        raise ValueError(f"noise_psd must have shape ({nf + 1},).")
+    width = nf + int(layout == "grid" or window == "gaussian")
+    out = np.full((nt, width), np.nan)
+    scale = nt * nf if window == "gaussian" else 1
+    out[:, 1:nf] = psd[1:nf] * (scale / (2.0 * dt))
     return out
 
 

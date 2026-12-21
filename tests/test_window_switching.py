@@ -14,9 +14,9 @@ from wdm_transform.backends import Backend, get_backend
 
 def test_wdm_positional_construction_remains_compatible() -> None:
     backend = get_backend("numpy")
-    coeffs = np.zeros((8, 9))
+    coeffs = np.zeros((8, 8))
     wdm = WDM(coeffs, 0.25, 0.2, 1.0, backend)
-    assert wdm.shape == (1, 8, 9)
+    assert wdm.shape == (1, 8, 8)
     assert (wdm.dt, wdm.a, wdm.d, wdm.backend) == (0.25, 0.2, 1.0, backend)
     assert (wdm.window, wdm.nu, wdm.support) == ("meyer", None, None)
     for name in ("window", "nu", "support"):
@@ -77,9 +77,9 @@ def test_gaussian_all_full_forward_pathways_agree(backend: Backend) -> None:
     from_freq = transforms.from_freq_to_wdm(fs.data, **full_options)
     np.testing.assert_allclose(from_time, outputs[0].coeffs, atol=2e-12)
     np.testing.assert_allclose(from_freq, outputs[0].coeffs, atol=2e-12)
-    # A common layout does not imply interchangeable basis coefficients.
+    # Compare the physical grids. Gaussian retains its own normalization.
     meyer = ts.to_wdm(nt=nt)
-    assert np.linalg.norm(np.asarray(meyer.coeffs) - np.asarray(from_time)) > 1e-3
+    assert np.linalg.norm(np.asarray(meyer.grid) - np.asarray(from_time) / np.sqrt(nt * nf)) > 1e-3
 
 
 def test_gaussian_inverse_retains_custom_parameters(backend: Backend) -> None:
@@ -115,10 +115,10 @@ def test_gaussian_inverse_retains_custom_parameters(backend: Backend) -> None:
     np.testing.assert_allclose(
         expected_freq, np.fft.fft(np.asarray(expected_time), axis=-1), atol=3e-12
     )
-    wrong_basis = transforms.from_wdm_to_time(
-        wdm.coeffs, a=wdm.a, d=wdm.d, dt=wdm.dt, backend=backend
-    )
-    assert np.linalg.norm(np.asarray(wrong_basis) - np.asarray(expected_time)) > 1e-3
+    with pytest.raises(ValueError, match="packed"):
+        transforms.from_wdm_to_time(
+            wdm.coeffs, a=wdm.a, d=wdm.d, dt=wdm.dt, backend=backend
+        )
 
 
 @pytest.mark.parametrize("nf", [4, 8, 16, 32])

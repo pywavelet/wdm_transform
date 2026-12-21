@@ -33,3 +33,43 @@ def test_jax_grid():
     assert np.isnan(jax.jit(pack_wdm)(bad)).all()
     with pytest.raises(ValueError, match="Odd edge"):
         pack_wdm(bad)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_public_layout(backend):
+    if backend == "jax":
+        pytest.importorskip("jax")
+    from wdm_transform import (
+        TimeSeries,
+        transforms,
+        wdm_inner_product,
+        wdm_noise_variance,
+    )
+
+    x = np.random.default_rng(487).normal(size=(2, 128))
+    kw = dict(a=0.2, d=1, backend=backend, dt=0.25)
+    w = TimeSeries(x, dt=0.25, backend=backend).to_wdm(nt=16, a=0.2)
+    for fn, data in [
+        (transforms.from_time_to_wdm, x),
+        (transforms.from_freq_to_wdm, np.fft.fft(x)),
+    ]:
+        g = fn(data, nt=16, nf=8, layout="grid", **kw)
+        np.testing.assert_allclose(g, w.grid, atol=2e-14)
+        np.testing.assert_allclose(g[:, ::2, 0], w.dc_channel, atol=2e-14)
+        np.testing.assert_allclose(g[:, ::2, -1], w.nyquist_channel, atol=2e-14)
+        np.testing.assert_allclose(
+            transforms.from_wdm_to_time(g, layout="grid", **kw), x, atol=2e-14
+        )
+        np.testing.assert_allclose(
+            transforms.from_wdm_to_freq(g, layout="grid", **kw),
+            np.fft.fft(x),
+            atol=5e-14,
+        )
+        with pytest.raises(ValueError, match="packed"):
+            transforms.from_wdm_to_time(g, **kw)
+    for layout, a in [("grid", w.grid), ("packed", w.coeffs)]:
+        var = wdm_noise_variance(np.ones(9), nt=16, nf=8, dt=0.25, layout=layout)
+        assert np.isfinite(var).sum() == 112
+        np.testing.assert_allclose(
+            wdm_inner_product(a, a, var), np.sum(np.asarray(w.coeffs[..., 1:]) ** 2) / 2
+        )

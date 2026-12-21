@@ -139,7 +139,12 @@ def test_default_meyer_matches_frozen_prechange_coefficients(
     name: str, backend_name: str
 ) -> None:
     data = _signal(name)
-    expected = np.fromstring(_EXPECTED[name], sep=" ").reshape(1, 8, 9)
+    from wdm_transform import convert_legacy_wdm
+
+    legacy = np.fromstring(_EXPECTED[name], sep=" ").reshape(1, 8, 9)
+    expected = convert_legacy_wdm(legacy)
+    with pytest.raises(ValueError, match="convert_legacy_wdm"):
+        WDM(legacy, dt=0.25)
     series = TimeSeries(data, dt=0.25, backend=backend_name)
     coeffs = series.to_wdm(nt=8)
     from_frequency = WDM.from_frequency_series(

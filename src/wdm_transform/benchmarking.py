@@ -449,11 +449,11 @@ def run_benchmarks(  # pragma: no cover
                     )
                     speedup_samples = serial_samples / batch_samples
 
-                    scalar_shape = (n,) if operation == "from_freq" else (nt, nf + 1)
+                    scalar_shape = (n,) if operation == "from_freq" else (nt, nf)
                     batch_shape = (
                         (batch_size, n)
                         if operation == "from_freq"
-                        else (batch_size, nt, nf + 1)
+                        else (batch_size, nt, nf)
                     )
                     speedup_p16, speedup_p84 = np.percentile(speedup_samples, [16.0, 84.0])
                     backend_results[backend_name][n] = {

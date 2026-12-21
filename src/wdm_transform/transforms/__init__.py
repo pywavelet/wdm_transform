@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from .._window_spec import WindowSpec, resolve_window
 from ..backends import Backend, get_backend
+from ..layout import pack_wdm, unpack_wdm
 from ._subband import (
     _require_integer_span,
     fourier_span_from_wdm_span,
@@ -105,6 +106,14 @@ def _get_subband_transform_module(
     return import_module(module_name)
 
 
+def _use_grid(layout: str | None, window: str) -> bool:
+    if layout not in (None, "packed", "grid"):
+        raise ValueError("layout must be 'packed' or 'grid'.")
+    if window == "gaussian" and layout == "packed":
+        raise ValueError("The modified Gaussian transform requires grid layout.")
+    return layout == "grid" and window == "meyer"
+
+
 def from_time_to_wdm(
     data: Any,
     *,
@@ -117,18 +126,24 @@ def from_time_to_wdm(
     window: Literal["meyer", "gaussian"] = "meyer",
     nu: float | None = None,
     support: int | None = None,
+    layout: Literal["packed", "grid"] | None = None,
 ) -> Any:
     """Compute Wilson coefficients with Meyer or modified-Gaussian windows.
 
     Gaussian ``nu`` defaults to 0.5 and support to ``min(16, nf)`` half-band
     spacings. Its default ``a=1/3, d=1`` values are ignored. Meyer rejects
     explicit ``nu`` or ``support``.
+
+    Meyer uses packed (batch, nt, nf) coefficients by default. Explicit
+    layout="grid" selects the structural-zero plotting grid. Modified
+    Gaussian always uses its original grid and normalization.
     """
+    grid = _use_grid(layout, window)
     resolved_backend = get_backend(backend)
     spec = resolve_window(window, nu, support, nf, a, d)
     module = _get_transform_module(resolved_backend, spec.window)
     options = {} if spec.window == "meyer" else {"nu": spec.nu, "support": spec.support}
-    return module.from_time_to_wdm(
+    result = module.from_time_to_wdm(
         data,
         nt=nt,
         nf=nf,
@@ -138,6 +153,7 @@ def from_time_to_wdm(
         backend=resolved_backend,
         **options,
     )
+    return unpack_wdm(result, backend=resolved_backend) if grid else result
 
 
 def from_freq_to_wdm(
@@ -152,18 +168,24 @@ def from_freq_to_wdm(
     window: Literal["meyer", "gaussian"] = "meyer",
     nu: float | None = None,
     support: int | None = None,
+    layout: Literal["packed", "grid"] | None = None,
 ) -> Any:
     """Compute Wilson coefficients from full complex Fourier-domain samples.
 
     The spectrum is projected to the Fourier transform of its real inverse.
     Window options follow :func:`from_time_to_wdm`; an rFFT half-spectrum is
     not a full Fourier grid.
+
+    Meyer uses packed (batch, nt, nf) coefficients by default. Explicit
+    layout="grid" selects the structural-zero plotting grid. Modified
+    Gaussian always uses its original grid and normalization.
     """
+    grid = _use_grid(layout, window)
     resolved_backend = get_backend(backend)
     spec = resolve_window(window, nu, support, nf, a, d)
     module = _get_transform_module(resolved_backend, spec.window)
     options = {} if spec.window == "meyer" else {"nu": spec.nu, "support": spec.support}
-    return module.from_freq_to_wdm(
+    result = module.from_freq_to_wdm(
         data,
         nt=nt,
         nf=nf,
@@ -173,6 +195,7 @@ def from_freq_to_wdm(
         backend=resolved_backend,
         **options,
     )
+    return unpack_wdm(result, backend=resolved_backend) if grid else result
 
 
 def from_wdm_to_time(
@@ -185,13 +208,21 @@ def from_wdm_to_time(
     window: Literal["meyer", "gaussian"] = "meyer",
     nu: float | None = None,
     support: int | None = None,
+    layout: Literal["packed", "grid"] | None = None,
 ) -> Any:
     """Reconstruct a time-domain signal with the originating window settings.
 
     Bare arrays carry no window metadata: the caller must supply the family
     and Gaussian settings used for analysis. :class:`WDM` does this for you.
+
+    Meyer uses packed (batch, nt, nf) coefficients by default. Explicit
+    layout="grid" selects the structural-zero plotting grid. Modified
+    Gaussian always uses its original grid and normalization.
     """
+    grid = _use_grid(layout, window)
     resolved_backend = get_backend(backend)
+    if grid:
+        coeffs = pack_wdm(coeffs, backend=resolved_backend)
     spec = _inverse_window_spec(coeffs, resolved_backend, window, nu, support, a, d)
     module = _get_transform_module(resolved_backend, spec.window)
     options = {} if spec.window == "meyer" else {"nu": spec.nu, "support": spec.support}
@@ -215,9 +246,18 @@ def from_wdm_to_freq(
     window: Literal["meyer", "gaussian"] = "meyer",
     nu: float | None = None,
     support: int | None = None,
+    layout: Literal["packed", "grid"] | None = None,
 ) -> Any:
-    """Reconstruct a full Fourier grid with the originating window settings."""
+    """Reconstruct a full Fourier grid with the originating window settings.
+
+    Meyer uses packed (batch, nt, nf) coefficients by default. Explicit
+    layout="grid" selects the structural-zero plotting grid. Modified
+    Gaussian always uses its original grid and normalization.
+    """
+    grid = _use_grid(layout, window)
     resolved_backend = get_backend(backend)
+    if grid:
+        coeffs = pack_wdm(coeffs, backend=resolved_backend)
     spec = _inverse_window_spec(coeffs, resolved_backend, window, nu, support, a, d)
     module = _get_transform_module(resolved_backend, spec.window)
     options = {} if spec.window == "meyer" else {"nu": spec.nu, "support": spec.support}
@@ -262,7 +302,7 @@ def from_freq_to_wdm_subband(
         kmin: Starting Fourier-bin index of ``data`` in the full one-sided
             grid.
         nfreqs_wdm: Number of positive WDM frequency intervals in the full
-            transform. A full WDM coefficient grid has ``nfreqs_wdm + 1``
+            transform. The physical grid has ``nfreqs_wdm + 1``
             frequency channels.
         ntimes_wdm: Number of WDM time bins.
         a: Window roll-off parameter.
@@ -336,7 +376,7 @@ def from_freq_to_wdm_band(
         kmin: Starting Fourier-bin index of ``data`` in the full one-sided
             grid.
         nfreqs_wdm: Number of positive WDM frequency intervals in the full
-            transform. A full WDM coefficient grid has ``nfreqs_wdm + 1``
+            transform. The physical grid has ``nfreqs_wdm + 1``
             frequency channels.
         ntimes_wdm: Number of WDM time bins.
         mmin: First WDM frequency-channel index to return.
@@ -412,7 +452,7 @@ def from_wdm_to_freq_subband(
         mmin: First WDM frequency-channel index represented by
             ``coeffs[:, 0]``.
         nfreqs_wdm: Number of positive WDM frequency intervals in the full
-            transform. A full WDM coefficient grid has ``nfreqs_wdm + 1``
+            transform. The physical grid has ``nfreqs_wdm + 1``
             frequency channels.
         ntimes_wdm: Number of WDM time bins.
         a: Window roll-off parameter.

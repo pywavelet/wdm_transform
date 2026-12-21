@@ -134,7 +134,7 @@ def test_wdm_convenience_grid_properties() -> None:
     assert wdm.delta_t == nf * dt
     assert wdm.delta_f == 1.0 / (2.0 * nf * dt)
     assert wdm.duration == nt * nf * dt
-    assert wdm.coeffs.shape == (1, nt, nf + 1)
+    assert wdm.coeffs.shape == (1, nt, nf)
     assert wdm.batch_size == 1
     np.testing.assert_allclose(wdm.time_grid, np.arange(nt) * (nf * dt))
     np.testing.assert_allclose(wdm.freq_grid, np.arange(nf + 1) / (2.0 * nf * dt))
@@ -153,5 +153,5 @@ def test_batched_time_series_to_wdm_matches_classmethod_jax() -> None:
     from_class = WDM.from_time_series(series, nt=nt)
 
     assert from_instance.batch_size == 3
-    assert from_instance.shape == (3, nt, nf + 1)
+    assert from_instance.shape == (3, nt, nf)
     np.testing.assert_allclose(np.asarray(from_instance.coeffs), np.asarray(from_class.coeffs))

@@ -105,7 +105,7 @@ def _wdm_freq_grid(wdm: WDM) -> np.ndarray:
 
 
 def _wdm_unpacked_grid(wdm: WDM) -> np.ndarray:
-    return _to_numpy(wdm.coeffs)
+    return _to_numpy(wdm.grid)
 
 
 def plot_time_series(
@@ -383,7 +383,7 @@ def plot_wdm_grid(
             if detailed_axes:
                 axis.set_xlabel(rf"Time bins [$\Delta T$={wdm.delta_t:.4g}s, Nt={wdm.nt}]")
                 axis.set_ylabel(
-                    rf"Frequency bins [$\Delta F$={wdm.delta_f:.4g}Hz, Nf={wdm.nf + 1}]"
+                    rf"Frequency bins [$\Delta F$={wdm.delta_f:.4g}Hz, Nf={wdm.nf}]"
                 )
 
             label = kwargs.get("label", "")
@@ -475,7 +475,7 @@ def plot_wdm_grid(
     if detailed_axes:
         axis.set_xlabel(rf"Time bins [$\Delta T$={wdm.delta_t:.4g}s, Nt={wdm.nt}]")
         axis.set_ylabel(
-            rf"Frequency bins [$\Delta F$={wdm.delta_f:.4g}Hz, Nf={wdm.nf + 1}]"
+            rf"Frequency bins [$\Delta F$={wdm.delta_f:.4g}Hz, Nf={wdm.nf}]"
         )
 
     label = kwargs.get("label", "")

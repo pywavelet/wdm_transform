@@ -1,21 +1,9 @@
-"""WDM coefficient container with forward/inverse transform integration.
+"""Batched Wilson coefficients.
 
-The WDM (Wilson-Daubechies-Meyer) transform maps a time-domain signal of
-length N = nt * nf into a 2-D grid of real-valued coefficients with ``nt``
-time bins and ``nf + 1`` frequency channels (m = 0, 1, …, nf).
-
-Coefficient layout
-------------------
-The coefficient matrix is stored canonically with shape
-``(batch, nt, nf + 1)``. A single unbatched input with shape
-``(nt, nf + 1)`` is accepted at construction time and normalized to a
-singleton leading batch axis:
-
-* ``coeffs[..., 0]``    — DC channel      (m = 0)
-* ``coeffs[..., 1:nf]`` — interior channels (m = 1 … nf−1)
-* ``coeffs[..., nf]``   — Nyquist channel (m = nf)
-
-All entries are real-valued (float64).
+Meyer uses (batch, nt, nf). Column zero interleaves DC(2k), Nyquist(2k)
+in consecutive pairs. Columns 1:nf hold the interior coefficients. Use
+``wdm.grid`` for physical channels. The separate modified Gaussian transform
+retains its original (batch, nt, nf + 1) layout and scaling.
 """
 
 from __future__ import annotations
@@ -26,6 +14,7 @@ from typing import Any, Literal
 
 from .._window_spec import resolve_window
 from ..backends import Backend, get_backend
+from ..layout import unpack_wdm
 from ..transforms import (
     from_freq_to_wdm,
     from_time_to_wdm,
@@ -49,10 +38,9 @@ class WDM:
 
     Parameters
     ----------
-    coeffs : array, shape (nt, nf + 1) or (batch, nt, nf + 1)
-        Real-valued coefficient matrix. Column m corresponds to
-        frequency channel m (0 ≤ m ≤ nf). Stored internally as
-        ``(batch, nt, nf + 1)``.
+    coeffs : array
+        Meyer packed coefficients of shape (nt, nf) or (batch, nt, nf).
+        Pass plotting grids through pack_wdm first. Gaussian takes nf+1 columns.
     dt : float
         Sampling interval of the original time-domain signal.
     a : float
@@ -90,7 +78,10 @@ class WDM:
 
     def __post_init__(self) -> None:
         backend = get_backend(self.backend)
-        coeffs = backend.asarray(self.coeffs, dtype=backend.xp.float64)
+        coeffs = backend.asarray(self.coeffs)
+        if coeffs.dtype.kind == "c":
+            raise ValueError("Wilson coefficients must be real.")
+        coeffs = coeffs.astype(backend.xp.float64, copy=False)
 
         if coeffs.ndim not in (2, 3):
             raise ValueError("WDM coeffs must be a two- or three-dimensional array.")
@@ -100,13 +91,17 @@ class WDM:
             coeffs = coeffs[None, :, :]
 
         nt, ncols = (int(dim) for dim in coeffs.shape[-2:])
-        nf = ncols - 1
+        nf = ncols - int(self.window == "gaussian")
+        if self.window == "meyer" and ncols % 2:
+            raise ValueError(
+                "nt and nf must both be even for packed Meyer coefficients. "
+                "Use pack_wdm for plotting grids or convert_legacy_wdm for v0.6."
+            )
+        _validate_gaussian_time_bins(self.window, nt)
         validate_transform_shape(nt, nf)
         spec = resolve_window(self.window, self.nu, self.support, nf, self.a, self.d)
         if spec.window == "meyer":
             validate_window_parameter(self.a)
-        elif nt < 2:
-            raise ValueError("Gaussian nt must be a positive even integer.")
 
         object.__setattr__(self, "backend", backend)
         object.__setattr__(self, "coeffs", coeffs)
@@ -162,6 +157,8 @@ class WDM:
         """
         resolved_backend = get_backend(backend or series.backend)
         _validate_gaussian_time_bins(window, nt)
+        if not isinstance(nt, Integral) or nt <= 0:
+            raise ValueError("nt must be a positive integer.")
         if series.n % nt != 0:
             raise ValueError(
                 f"TimeSeries length {series.n} is not divisible by nt={nt}."
@@ -231,6 +228,8 @@ class WDM:
         """
         resolved_backend = get_backend(backend or series.backend)
         _validate_gaussian_time_bins(window, nt)
+        if not isinstance(nt, Integral) or nt <= 0:
+            raise ValueError("nt must be a positive integer.")
         if series.n % nt != 0:
             raise ValueError(
                 f"FrequencySeries length {series.n} is not divisible by nt={nt}."
@@ -267,12 +266,15 @@ class WDM:
 
     @property
     def nf(self) -> int:
-        """Number of interior frequency channels.
+        """Number of frequency intervals (there are nf-1 interior channels)."""
+        return int(self.coeffs.shape[-1]) - int(self.window == "gaussian")
 
-        The total number of frequency channels is ``nf + 1``
-        (m = 0, 1, …, nf), so ``coeffs.shape[-1] == nf + 1``.
-        """
-        return int(self.coeffs.shape[-1]) - 1
+    @property
+    def grid(self) -> Any:
+        """Physical (batch, nt, nf+1) grid, with zero odd edge rows for Meyer."""
+        if self.window == "gaussian":
+            return self.coeffs
+        return unpack_wdm(self.coeffs, backend=self.backend)
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -352,11 +354,15 @@ class WDM:
     @property
     def dc_channel(self) -> Any:
         """DC edge-channel coefficients (m = 0)."""
+        if self.window == "meyer":
+            return self.coeffs[..., ::2, 0]
         return self.coeffs[..., 0]
 
     @property
     def nyquist_channel(self) -> Any:
         """Nyquist edge-channel coefficients (m = nf)."""
+        if self.window == "meyer":
+            return self.coeffs[..., 1::2, 0]
         return self.coeffs[..., self.nf]
 
     def to_time_series(self) -> TimeSeries:

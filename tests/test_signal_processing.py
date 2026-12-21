@@ -91,20 +91,23 @@ def test_matched_filter_snr_wdm_is_sqrt_of_self_inner_product() -> None:
     np.testing.assert_allclose(snr, expected)
 
 
-def test_wdm_noise_variance_returns_N_S_over_2dt_for_interior() -> None:
-    """Interior entries return N*S/(2*dt); DC and Nyquist columns are NaN."""
+def test_wdm_noise_variance_returns_S_over_2dt_for_interior() -> None:
+    """Interior entries return S/(2*dt); packed edge column is NaN."""
     nt, nf, dt = 4, 4, 0.25
-    N = nt * nf
     noise_psd = np.array([2.0, 4.0, 8.0, 16.0, 32.0], dtype=float)  # length nf+1
 
     sigma2 = wdm_noise_variance(noise_psd, nt=nt, nf=nf, dt=dt)
 
-    expected_interior = N * noise_psd / (2.0 * dt)
-    assert sigma2.shape == (nt, nf + 1)
+    expected_interior = noise_psd / (2.0 * dt)
+    assert sigma2.shape == (nt, nf)
     for m in range(1, nf):
         np.testing.assert_allclose(sigma2[:, m], expected_interior[m])
     assert np.all(np.isnan(sigma2[:, 0]))
-    assert np.all(np.isnan(sigma2[:, nf]))
+    grid = wdm_noise_variance(noise_psd, nt=nt, nf=nf, dt=dt, layout="grid")
+    assert np.all(np.isnan(grid[:, [0, nf]]))
+    np.testing.assert_array_equal(grid[:, :-1], sigma2)
+    gaussian = wdm_noise_variance(noise_psd, nt=nt, nf=nf, dt=dt, window="gaussian")
+    np.testing.assert_array_equal(gaussian, nt * nf * grid)
 
 
 @pytest.mark.parametrize(
@@ -156,7 +159,7 @@ def test_rfft_periodogram_characteristic_strain_matches_psd_estimator() -> None:
 
 
 def test_wdm_per_pixel_variance_matches_monte_carlo() -> None:
-    """Empirical <w_nm^2> from white-noise realisations matches N*S0/(2*dt)."""
+    """Empirical <w_nm^2> from white-noise realisations matches S0/(2*dt)."""
     nt, nf, dt = 32, 32, 1.0
     N = nt * nf
     S0 = 1.5
@@ -164,19 +167,19 @@ def test_wdm_per_pixel_variance_matches_monte_carlo() -> None:
     rng = np.random.default_rng(0)
     n_real = 5000
 
-    var_acc = np.zeros((nt, nf + 1))
+    var_acc = np.zeros((nt, nf))
     for _ in range(n_real):
         x = rng.standard_normal(N) * sigma_t
         w = WDM.from_time_series(TimeSeries(x, dt=dt), nt=nt).coeffs[0]
         var_acc += np.asarray(w) ** 2
     emp = var_acc / n_real
 
-    expected_interior = N * S0 / (2.0 * dt)
-    expected_edge = N * S0 / (4.0 * dt)
+    expected_interior = S0 / (2.0 * dt)
+    expected_edge = S0 / (2.0 * dt)
     # 5% tolerance from Monte Carlo noise
     np.testing.assert_allclose(np.mean(emp[:, 1:nf]), expected_interior, rtol=0.05)
-    np.testing.assert_allclose(np.mean(emp[:, 0]), expected_edge, rtol=0.05)
-    np.testing.assert_allclose(np.mean(emp[:, nf]), expected_edge, rtol=0.05)
+    np.testing.assert_allclose(np.mean(emp[::2, 0]), expected_edge, rtol=0.05)
+    np.testing.assert_allclose(np.mean(emp[1::2, 0]), expected_edge, rtol=0.05)
 
 
 def test_diagonal_wdm_snr_matches_fd_snr_for_atom_locally_flat_psd() -> None:
