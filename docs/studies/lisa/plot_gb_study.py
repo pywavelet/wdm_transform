@@ -54,7 +54,9 @@ def _one_sided_density(rfft, dt, n):
 
 def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     import matplotlib.pyplot as plt
+    from matplotlib import patheffects
     from matplotlib.colors import LogNorm
+    from matplotlib.ticker import LogLocator, MaxNLocator
 
     from wdm_transform import TimeSeries
     from wdm_transform.signal_processing import wdm_noise_variance
@@ -73,41 +75,49 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     zoom_lo = max(lo, source_lo - source_pad)
     zoom_hi = min(hi, source_hi + source_pad)
 
-    fig = plt.figure(figsize=(5.6, 4.95), layout="constrained")
-    gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.05], hspace=0.06)
-    bottom_gs = gs[1].subgridspec(1, 3, width_ratios=[1, 1, 0.065], wspace=0.06)
+    fig = plt.figure(figsize=(6.8, 6.1), layout="constrained")
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.15, 1], hspace=0.08)
+    bottom_gs = gs[1].subgridspec(1, 3, width_ratios=[1.25, 1, 0.06], wspace=0.07)
+    panel = dict(va="top", fontsize=16, fontweight="bold",
+                 path_effects=[patheffects.withStroke(linewidth=1.7, foreground="white")])
 
     # Keep the long periodogram rasterized while retaining vector axes.
     ax = fig.add_subplot(gs[0])
     ax.axvspan(lo * 1e3, hi * 1e3, color=SRC_COL, alpha=0.2, lw=0)
     ax.loglog(freqs[1:] * 1e3, psd_data[1:], color=DATA_COL,
-              lw=0.5, label="A data", rasterized=True)
-    ax.loglog(freqs[1:] * 1e3, psd_inst[1:], color=PSD_COL, lw=1.3,
+              lw=0.6, label="A data", rasterized=True)
+    ax.loglog(freqs[1:] * 1e3, psd_inst[1:], color=PSD_COL, lw=2,
               label="Effective PSD")
     mask = psd_src > 1e-50
-    ax.loglog(freqs[mask] * 1e3, psd_src[mask], color=SRC_COL, lw=1.4,
+    ax.loglog(freqs[mask] * 1e3, psd_src[mask], color=SRC_COL, lw=1.6,
               label="Injected source")
     ax.set_xlim(0.1, 3)
     ax.set_ylim(1e-44, 1e-36)
     ax.set_xticks([0.1, 0.2, 0.5, 1, 2, 3], labels=["0.1", "0.2", "0.5", "1", "2", "3"])
     ax.tick_params(which="minor", labelbottom=False)
-    ylabel = r"Effective PSD [template units$^2$/Hz]"
-    ax.set_xlabel("Frequency [mHz]")
-    ax.set_ylabel(ylabel, fontsize=8)
-    ax.legend(loc="upper center", frameon=False, fontsize=8, labelspacing=0.2)
-    ax.text(0.02, 0.96, "(a)", transform=ax.transAxes, va="top", fontweight="bold",
-            bbox=dict(facecolor="white", edgecolor="none", pad=0.5))
+    ax.yaxis.set_major_locator(LogLocator(numticks=6))
+    ylabel = r"$S^A_{\mathrm{eff}}(f)$ [template units$^2$/Hz]"
+    ax.set_xlabel("frequency [mHz]", fontsize=16)
+    ax.set_ylabel(ylabel, fontsize=14)
+    ax.legend(loc="lower left", frameon=False, fontsize=13, labelspacing=0.3)
+    ax.text(0.01, 0.97, "(a)", transform=ax.transAxes, **panel)
 
     ax2 = fig.add_subplot(bottom_gs[0])
     m = (freqs >= zoom_lo) & (freqs <= zoom_hi)
     ax2.semilogy(freqs[m] * 1e3, psd_data[m], color=DATA_COL, lw=0.8)
-    ax2.semilogy(freqs[m] * 1e3, psd_inst[m], color=PSD_COL, lw=1.1)
+    ax2.semilogy(freqs[m] * 1e3, psd_inst[m], color=PSD_COL, lw=1.4)
     ax2.semilogy(freqs[m] * 1e3, np.where(mask[m], psd_src[m], np.nan),
-                 color=SRC_COL, lw=1.4)
+                 color=SRC_COL, lw=1.8)
     ax2.set_xlim(zoom_lo * 1e3, zoom_hi * 1e3)
-    ax2.set_xlabel("Frequency [mHz]")
-    ax2.set_ylabel(ylabel, fontsize=8)
-    ax2.text(0.04, 0.96, "(b)", transform=ax2.transAxes, va="top", fontweight="bold")
+    ax2.set_xlabel("frequency [mHz]", fontsize=15)
+    ax2.set_ylabel(ylabel, fontsize=11)
+    ax2.xaxis.set_major_locator(MaxNLocator(nbins=2, steps=[1, 2, 4, 5, 10]))
+    ax2.yaxis.set_major_locator(LogLocator(numticks=7))
+    ax2.minorticks_on()
+    ax2.text(0.02, 0.97, "(b)", transform=ax2.transAxes, **panel)
+    for axis in (ax, ax2):
+        axis.set_axisbelow(True)
+        axis.grid(which="both", linestyle=":", linewidth=0.6, alpha=0.35)
 
     # (c) WDM time-frequency source-band zoom, whitened to ~unit noise.
     ax3 = fig.add_subplot(bottom_gs[1])
@@ -132,18 +142,20 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
         origin="lower", cmap="magma", norm=LogNorm(vmin=0.1, vmax=10),
         interpolation="nearest", rasterized=True,
     )
-    ax3.set_xlabel("Time [days]")
-    ax3.set_ylabel("Frequency [mHz]")
-    ax3.text(0.04, 0.96, "(c)", transform=ax3.transAxes, va="top",
-             color="white", fontweight="bold")
-    fig.colorbar(im, cax=cax, label=r"$|w_{nm}| / \sigma_{nm}$")
-
-    from matplotlib.ticker import MaxNLocator
-    for axis in (ax, ax2, ax3, cax):
-        axis.tick_params(labelsize=8)
-    ax2.xaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
-    ax3.yaxis.set_major_locator(MaxNLocator(nbins=4))
-    fig.savefig(out, dpi=300); plt.close(fig)
+    ax3.set_xlabel("time [days]", fontsize=15)
+    ax3.set_ylabel("frequency [mHz]", fontsize=15)
+    ax3.xaxis.set_major_locator(MaxNLocator(nbins=2, steps=[1, 2, 5, 10]))
+    ax3.yaxis.set_major_locator(MaxNLocator(nbins=3, steps=[1, 2, 5, 10]))
+    ax3.text(0.04, 0.96, "(c)", transform=ax3.transAxes, **panel)
+    bar = fig.colorbar(im, cax=cax)
+    bar.set_label(r"$|w_{nm}| / \sigma_{nm}$", fontsize=15)
+    cax.yaxis.set_ticks_position("left")
+    cax.yaxis.set_label_position("left")
+    for axis, size in ((ax, 14), (ax2, 12), (ax3, 12), (cax, 11)):
+        axis.tick_params(labelsize=size)
+    with plt.rc_context({"pdf.fonttype": 42}):
+        fig.savefig(out, dpi=300)
+    plt.close(fig)
     print(f"[data] {out}")
 
 
