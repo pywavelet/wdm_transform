@@ -2,6 +2,7 @@
 
 from .backends import Backend, get_backend, register_backend
 from .datatypes import FrequencySeries, TimeSeries, WDM
+from .layout import convert_legacy_wdm, pack_wdm, unpack_wdm
 from .signal_processing import (
     matched_filter_snr_rfft,
     matched_filter_snr_wdm,
@@ -17,6 +18,9 @@ __all__ = [
     "FrequencySeries",
     "TimeSeries",
     "WDM",
+    "convert_legacy_wdm",
+    "pack_wdm",
+    "unpack_wdm",
     "get_backend",
     "matched_filter_snr_rfft",
     "matched_filter_snr_wdm",
