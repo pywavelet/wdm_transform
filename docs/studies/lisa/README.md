@@ -1,7 +1,7 @@
 # A resolved LISA galactic binary in Fourier and WDM coordinates
 
 This example compares two fixed-noise likelihoods for the same synthetic A/E/T
-data. It uses JaxGB with equal-arm orbits and a stationary effective PSD. The
+data. It uses JaxGB with equal-arm orbits and stationary TDI 1.5 noise. The
 Fourier likelihood uses the positive-frequency bins of a local rFFT patch.
 The WDM likelihood uses an approximation that assigns each interior pixel
 the variance at its channel centre. Comparing their posteriors tests the
@@ -9,18 +9,15 @@ approximation for the selected sources, noise model and tiling.
 
 ## Noise and amplitude conventions
 
-To reproduce the original simulations, the effective one-sided spectrum is
-`S = H × S_reduced`, with `H = 4 x sin(x)` and `x = 2π f L / c`. The reduced
-A/E/T spectra follow [Bartolo et al., Eqs. (B.14) and (B.15)](https://arxiv.org/pdf/2201.08782).
-The full TDI 1.5 power response uses **H²** in place of H, by Eq. (4.14).
-The example retains the historical effective spectrum in both domains.
+The one-sided A/E/T noise spectra are the TDI 1.5 spectra of
+[Bartolo et al., Eqs. (4.14), (B.14) and (B.15)](https://arxiv.org/pdf/2201.08782),
+`S = H² × S_reduced` with `H = 4 x sin(x)` and `x = 2π f L / c`.
+JaxGB 0.2.1 returns continuous Fourier amplitudes, which we divide by the
+sampling interval to obtain raw rFFT bins. The strain amplitude `A` of each
+binary is set by its drawn A+E+T SNR.
 
-The data generator inserts JaxGB modes directly into an unnormalized rFFT
-array and adjusts their common scale `A` to achieve a drawn A+E+T SNR.
-Interpret `A` as a template scale in these simulation units. For a physically
-calibrated injection, continuous Fourier amplitudes from JaxGB 0.2.1 would
-need division by the sampling interval before insertion, with the corresponding
-noise power used consistently for injection and scoring.
+Studies tagged `packed-wdm-studies` and earlier used one power of H and
+inserted the JaxGB modes without dividing by the sampling interval.
 
 ## Pixel variances and channel selection
 
@@ -122,10 +119,7 @@ python likelihood_line.py
 * The LISA check regenerates the 100 injections and scores eight parameter
   offsets per injection. It compares Fourier, correlated WDM and independent
   WDM log likelihood ratios. The last two use identical retained pixels.
-  The maximum differences between these WDM log ratios are 0.0124 for
-  the effective spectrum and 0.000142 for the TDI 1.5 check. The latter
-  uses its own consistent noise draws and rescales each binary to its
-  target SNR. Neither calculation samples a posterior.
+  The maximum difference between these WDM log ratios is 0.000142.
 * The line test holds the frequency and its derivative fixed and solves
   for the conditional Gaussian posterior of the two amplitude components.
   For each seed it computes the larger absolute mean shift in units of the
@@ -135,14 +129,14 @@ python likelihood_line.py
   noise models on paired random draws. It does not measure the bias of a
   four-parameter fit.
 
-The study summary flags any divergent transitions or a split R-hat of
-1.05 or more in a sampled coordinate. These checks on likelihood values
-cannot establish chain convergence or prior-predictive calibration.
-
 ### Sampling diagnostics
 
-The [archived study summary](https://github.com/pywavelet/wdm_transform/blob/1a9b7f01c27a4c29a5bf81d311d2e516dcfa0a3c/docs/studies/lisa/README.md#L8-L16)
-reports zero divergences and split R-hat below 1.05 for all four sampled
-coordinates across 100 injections. These are reported diagnostics from
-the original simulations. The scripts above regenerate the likelihood
-checks without regenerating the original chains.
+`gb_fits.csv` lists the posterior mean, standard deviation, truth rank, largest
+split R-hat, smallest effective sample size, divergences and restarts of all
+200 fits (100 seeds, two domains). Every retained fit has split R-hat below
+1.03 and no divergences. The Fourier and WDM chains use different random keys
+and starting points. A fit is repeated with new ones if split R-hat reaches
+1.05 or a transition diverges. This happened once (seed 38, Fourier), where a
+chain stayed in a mode whose log posterior is 220 below the main one.
+
+`python manuscript_figures.py` draws Figs. 5-7 from `outdir_gb/`.

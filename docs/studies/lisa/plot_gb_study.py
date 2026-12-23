@@ -87,16 +87,16 @@ def plot_data(seed: int, grid: dict, jgb, out: Path) -> None:
     ax.loglog(freqs[1:] * 1e3, psd_data[1:], color=DATA_COL,
               lw=0.6, label="A data", rasterized=True)
     ax.loglog(freqs[1:] * 1e3, psd_inst[1:], color=PSD_COL, lw=2,
-              label="Effective PSD")
+              label="Noise PSD")
     mask = psd_src > 1e-50
     ax.loglog(freqs[mask] * 1e3, psd_src[mask], color=SRC_COL, lw=1.6,
               label="Injected source")
     ax.set_xlim(0.1, 3)
-    ax.set_ylim(1e-44, 1e-36)
+    ax.set_ylim(1e-46, 1e-38)
     ax.set_xticks([0.1, 0.2, 0.5, 1, 2, 3], labels=["0.1", "0.2", "0.5", "1", "2", "3"])
     ax.tick_params(which="minor", labelbottom=False)
     ax.yaxis.set_major_locator(LogLocator(numticks=6))
-    ylabel = r"$S^A_{\mathrm{eff}}(f)$ [template units$^2$/Hz]"
+    ylabel = r"$S_A(f)$ [Hz$^{-1}$]"
     ax.set_xlabel("frequency [mHz]", fontsize=16)
     ax.set_ylabel(ylabel, fontsize=14)
     ax.legend(loc="lower left", frameon=False, fontsize=13, labelspacing=0.3)

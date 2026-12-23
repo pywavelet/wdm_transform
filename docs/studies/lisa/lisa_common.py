@@ -4,7 +4,7 @@ This module holds the pieces that are reused across the runner
 (`lisa_study.py`) and the aggregation script (`collect_all_results.py`):
 
 * run-directory / output-path conventions,
-* the stationary effective PSD for the A/E/T example,
+* the stationary TDI 1.5 instrument-noise PSD for A/E/T,
 * a physically-normalised rFFT noise draw,
 * injection (de)serialisation, and
 * small posterior-rank diagnostics used to build PP plots.
@@ -157,17 +157,17 @@ def tdi15_factor(f, L: float = L_LISA):
 
 
 def noise_tdi15_psd(channel: int, f, L: float = L_LISA):
-    """Effective simulation PSD for channels 0=A, 1=E, 2=T.
+    """One-sided TDI 1.5 noise PSD (1/Hz) for channels 0=A, 1=E, 2=T.
 
-    The historical example multiplies the reduced spectra by 4 x sin(x).
-    The TDI-1.5 power transfer would square this factor (see README).
+    Bartolo et al. (2022), Eqs. (4.14), (B.14) and (B.15): the reduced
+    spectra times H**2 with H = 4 x sin(x) and x = 2 pi f L / c.
     """
     f_arr = np.asarray(f, dtype=float)
     out = np.zeros_like(f_arr, dtype=float)
     pos = f_arr > 0.0
     if np.any(pos):
         base = _ntilda_t if channel == 2 else _ntilda_e
-        out[pos] = base(f_arr[pos], L=L) * tdi15_factor(f_arr[pos], L=L)
+        out[pos] = base(f_arr[pos], L=L) * tdi15_factor(f_arr[pos], L=L) ** 2
     return float(out) if np.isscalar(f) else out
 
 

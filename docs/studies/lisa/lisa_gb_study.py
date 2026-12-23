@@ -1,8 +1,8 @@
 """LISA galactic-binary study: frequency-domain vs WDM-domain Bayesian PE.
 
 Per seed: draw a resolved chirping GB (f0, fdot, A, random sky, phi0) and a
-target SNR, inject it via JaxGB on the A/E/T TDI channels with a fixed
-LISA-shaped effective noise PSD, and infer (f0, fdot, A, phi0) with NumPyro/NUTS in BOTH the
+target SNR, inject it via JaxGB on the A/E/T TDI channels with
+stationary TDI 1.5 instrument noise, and infer (f0, fdot, A, phi0) with NumPyro/NUTS in BOTH the
 frequency-domain Whittle likelihood and the WDM-domain likelihood (the library's
 ``forward_wdm_band`` sub-band code).  Compare the two posteriors using marginal JSD
 and check convergence for each seed. See README.md for the template and
@@ -54,6 +54,9 @@ T_OBS = 365 * 24 * 3600  # one-year observation, seconds
 N_WARMUP = 1500 
 N_DRAWS = 1000
 NUM_CHAINS = 2
+# Repeat a fit from new keys and starting points if split R-hat >= 1.05 or any
+# transition diverges (a chain can start in a negligible secondary mode).
+MAX_RESTARTS = 3
 NT = 32
 NBLOCKS = 4096
 NUTS_KWARGS = {
@@ -221,6 +224,8 @@ def gb_full_rfft(jgb, grid: dict, f0, fdot, amplitude, phi0, *, sky=None):
     aet = jgb.get_tdi(params, tdi_generation=1.5, tdi_combination="AET")
     locs = jnp.stack([jnp.asarray(aet[ch], dtype=jnp.complex128) for ch in CHANNELS])
     start = jax.lax.stop_gradient(jnp.asarray(jgb.get_kmin(params[None, 0:1]), dtype=jnp.int32).reshape(()))
+    # JaxGB returns continuous Fourier amplitudes. Raw rFFT bins are 1/dt larger.
+    locs = locs / grid["dt"]
     full = jnp.zeros((len(CHANNELS), grid["n_freqs"]), dtype=jnp.complex128)
     return jax.lax.dynamic_update_slice(full, locs, (jnp.zeros((), jnp.int32), start))
 
@@ -235,7 +240,7 @@ def gb_full_rfft_np(jgb, grid: dict, f0, fdot, amplitude, phi0, sky=None):
     aet = jgb.get_tdi(params, tdi_generation=1.5, tdi_combination="AET")
     kmin = int(np.asarray(jgb.get_kmin(params[None, 0:1])).reshape(-1)[0])
     full = np.stack([place_local_tdi(np.asarray(aet[ch]), kmin, grid["n_freqs"]) for ch in CHANNELS])
-    return full, kmin
+    return full / grid["dt"], kmin
 
 
 def _full_rfft(xp, band: dict, f0, fdot, amplitude, phi0):
@@ -310,7 +315,7 @@ def _wdm_kwargs(grid: dict, bands: dict) -> dict:
 
 
 def _psd_full(grid: dict) -> np.ndarray:
-    """Per-channel one-sided effective PSD on the full rFFT grid: ``(n_chan, n_freqs)``
+    """Per-channel one-sided TDI 1.5 PSD on the full rFFT grid: ``(n_chan, n_freqs)``
     (A and E share a model; T differs)."""
     freqs = np.fft.rfftfreq(grid["n_total"], grid["dt"])
     return np.stack([np.maximum(noise_tdi15_psd(ch, freqs), 1e-60) for ch in CHANNELS])
@@ -408,6 +413,26 @@ def build_band(grid: dict, truth: dict, seed: int, jgb) -> dict:
 # ── Likelihoods (A/E/T, Cartesian amplitude/phase) ──────────────────────────────
 
 
+def _local_rfft(band, f0, fdot):
+    """Unit-amplitude, zero-phase template on the analysis band only.
+
+    Equals ``_full_rfft`` cropped to the band (the band always contains the
+    JaxGB modes) without allocating the full spectrum at every evaluation."""
+    import jax
+    import jax.numpy as jnp
+
+    jgb, grid = band["jgb"], band["grid"]
+    lo, hi = ((band["band_kmin"], band["band_kmax"]) if band["domain"] == "freq"
+              else (band["kmin_rfft"], band["kmax_rfft"]))
+    params = _gb_params(jnp, f0, fdot, 1.0, 0.0, band["sky"])
+    aet = jgb.get_tdi(params, tdi_generation=1.5, tdi_combination="AET")
+    locs = jnp.stack([jnp.asarray(aet[ch], dtype=jnp.complex128) for ch in CHANNELS]) / grid["dt"]
+    start = jax.lax.stop_gradient(
+        jnp.asarray(jgb.get_kmin(params[None, 0:1]), dtype=jnp.int32).reshape(()))
+    out = jnp.zeros((len(CHANNELS), hi - lo), dtype=jnp.complex128)
+    return jax.lax.dynamic_update_slice(out, locs, (jnp.zeros((), jnp.int32), start - lo))
+
+
 def _quad_templates(band, f0, fdot):
     """The two quadrature templates W0=W(phi0=0), W90=W(phi0=pi/2), unit amplitude.
 
@@ -422,11 +447,9 @@ def _quad_templates(band, f0, fdot):
 
     from wdm_transform.transforms import forward_wdm_band
 
-    w0_full = _full_rfft(jnp, band, f0, fdot, 1.0, 0.0)  # (n_chan, n_freqs)
+    crop = _local_rfft(band, f0, fdot)  # (n_chan, n_band)
     if band["domain"] == "freq":
-        t0 = w0_full[:, band["band_kmin"]:band["band_kmax"]]
-        return t0, -1j * t0
-    crop = w0_full[:, band["kmin_rfft"]:band["kmax_rfft"]]
+        return crop, -1j * crop
     t0 = jnp.stack([forward_wdm_band(crop[c], **band["wdm_kwargs"]) for c in range(crop.shape[0])])
     t90 = jnp.stack([forward_wdm_band(-1j * crop[c], **band["wdm_kwargs"]) for c in range(crop.shape[0])])
     return t0, t90
@@ -608,11 +631,17 @@ def run_one_seed(seed: int, *, grid: dict, jgb) -> dict:
                "truth": {k: float(truth[k]) for k in POSTERIOR_VARS}, "samples": {}, "diagnostics": {}}
     for domain in ("freq", "wdm"):
         t0 = time.perf_counter()
-        mcmc = run_domain(bands[domain], seed + 10)
+        # Independent chains (keys and starting points) in the two domains.
+        key = seed + 10 + (1000 if domain == "wdm" else 0)
+        for restart in range(MAX_RESTARTS + 1):
+            mcmc = run_domain(bands[domain], key + 10000 * restart)
+            diag = _diagnostics(mcmc)
+            if max(diag["rhat"].values()) < 1.05 and diag["divergences"] == 0:
+                break
         samples = _samples(mcmc)
         results[domain] = _summarize(domain, samples, truth)
         results["samples"][domain] = _marginal_samples(samples, truth)  # for KDE JSD
-        results["diagnostics"][domain] = diag = _diagnostics(mcmc)
+        results["diagnostics"][domain] = {**diag, "restarts": restart}
         worst = max(diag["rhat"].values())
         print(f"  [{domain}] {time.perf_counter() - t0:.1f}s  max R-hat={worst:.3f}  "
               f"min ESS={min(diag['ess'].values()):.0f}  div={diag['divergences']}"
@@ -624,7 +653,7 @@ def _run_config() -> dict:
     """Snapshot the run configuration so summaries never mix incompatible runs."""
     return {"channels": list(CHANNELS), "nt": NT, "nblocks": NBLOCKS,
             "snr_min": SNR_MIN, "snr_max": SNR_MAX, "n_warmup": N_WARMUP, "n_draws": N_DRAWS,
-            "num_chains": NUM_CHAINS, "max_tree_depth": NUTS_KWARGS["max_tree_depth"],
+            "num_chains": NUM_CHAINS, "max_restarts": MAX_RESTARTS, "max_tree_depth": NUTS_KWARGS["max_tree_depth"],
             "f0_half_bins": F0_PRIOR_HALF_BINS, "f0_sigma_bins": F0_PRIOR_SIGMA_BINS,
             "fdot_half_bins": FDOT_PRIOR_HALF_BINS, "fdot_sigma_bins": FDOT_PRIOR_SIGMA_BINS,
             "center_f0_on_truth": CENTER_F0_ON_TRUTH, "center_fdot_on_truth": CENTER_FDOT_ON_TRUTH,

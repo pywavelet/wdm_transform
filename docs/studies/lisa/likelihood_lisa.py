@@ -6,9 +6,8 @@ from functools import lru_cache
 
 import numpy as np
 
-# Import the archived source/noise routines before the transform to enable x64.
+# Import the source/noise routines before the transform to enable x64.
 import lisa_gb_study as study
-from lisa_common import tdi15_factor
 from likelihood_dense import logdet, marginal, meyer
 from wdm_transform.transforms import forward_wdm_band
 
@@ -33,7 +32,7 @@ def basis(first, stop, lo, hi):
 
 
 def population_correlations(grid):
-    """Effective-PSD variation and population correlation bounds in Sec. IV A."""
+    """PSD variation and population correlation bounds in Sec. IV A."""
     scales = study._prior_scales(grid["t_obs"])
     bands = set()
     for seed in range(100):
@@ -65,39 +64,21 @@ def population_correlations(grid):
         correlation = covariance / np.outer(sd, sd)
         np.fill_diagonal(correlation, 0)
         rho = max(rho, np.max(np.abs(correlation)))
-    assert variation < 7e-4 and rho < 2.25e-4
+    assert variation < 9.2e-4 and rho < 3.1e-4
     return dict(
         bands=sorted(bands), max_variation=float(variation), max_abs_rho=float(rho)
     )
 
 
-def observations(seed, grid, jgb, model):
-    """Return raw rFFT data and templates in the archived local band."""
+def observations(seed, grid, jgb):
+    """Return raw rFFT residuals and noise spectra in the analysis band."""
     inj = study.injection_for_seed(seed, grid=grid, jgb=jgb)
     truth = inj["truth"]
     band = inj["band"]
     crop = slice(band["kmin_rfft"], band["kmax_rfft"])
     psd = inj["psd_full"]
-    dt = grid["dt"]
     amplitude = truth["A"]
-    normalization = 1.0
-    if model == "archive":
-        # Preserve the simulation's JaxGB template scale and effective noise.
-        data = inj["data_rfft"]
-    else:
-        # Bartolo et al. (2022), Eqs. (4.14), (B.14) and (B.15).
-        # H = 4 x sin(x); archive already includes one power of H.
-        psd = np.maximum(psd * tdi15_factor(inj["freqs"]), 1e-60)
-        # JaxGB 0.2.1 returns continuous Fourier amplitudes, not raw rFFTs.
-        normalization = 1.0 / dt
-        signal = inj["signal_rfft"] * normalization
-        snr2 = study._optimal_snr_sq(signal, psd, grid, band=crop)
-        scale = inj["snr"] / np.sqrt(snr2)
-        amplitude *= scale
-        noise = study._draw_noise_rfft(
-            psd, rng=np.random.default_rng(seed + 555), df=grid["df"], dt=dt
-        )
-        data = signal * scale + noise
+    data = inj["data_rfft"]
 
     # A one-coordinate displacement in each direction, fixed sky and angles.
     t = grid["t_obs"]
@@ -117,14 +98,14 @@ def observations(seed, grid, jgb, model):
         occupied = np.flatnonzero(np.any(h != 0, axis=0))
         assert occupied.min() >= crop.start + study.NT // 2
         assert occupied.max() < crop.stop - study.NT // 2
-        templates.append(h[:, crop] * normalization)
+        templates.append(h[:, crop])
 
     residual = data[:, crop] - np.stack(templates)
     return inj["snr"], amplitude, band, residual, psd[:, crop]
 
 
-def check(seed, grid, jgb, model):
-    snr, amplitude, band, residual, psd = observations(seed, grid, jgb, model)
+def check(seed, grid, jgb):
+    snr, amplitude, band, residual, psd = observations(seed, grid, jgb)
     first, stop = band["band_start"], band["band_stop"]
     lo, hi = band["kmin_rfft"], band["kmax_rfft"]
     rows, excluded = basis(first, stop, lo, hi)
@@ -180,8 +161,7 @@ def check(seed, grid, jgb, model):
     return dict(
         seed=seed,
         snr=snr,
-        template_scale=amplitude,
-        model=model,
+        amplitude=amplitude,
         channels=[first, stop],
         fourier=[lo, hi],
         max_relative_boundary_projection=np.max(leakage),
@@ -197,41 +177,32 @@ def check(seed, grid, jgb, model):
 
 
 def summarize(path):
-    """Summarize comparable log likelihood ratios within each noise model."""
+    """Summarize the log likelihood ratios over all seeds."""
     with open(path) as stream:
-        results = [json.loads(row) for row in stream]
-    groups = {}
-    for model in ("archive", "tdi15"):
-        rows = [r for r in results if r["model"] == model]
-        seeds = {r["seed"] for r in rows}
-        if not rows or len(rows) != len(seeds):
-            raise ValueError(f"Missing or duplicated seeds for {model}")
-        groups[model] = seeds
-        errors = np.abs([r["whittle_minus_exact_log_ratios"] for r in rows])
-        assert errors.shape == (len(rows), 8)
-        metrics = (
-            "package_max_error_in_sigma",
-            "max_abs_logdet_error",
-            "max_abs_delta_freq_exact",
-            "whittle_minus_exact_logdet",
-            "whittle_minus_exact_log_density_at_truth",
+        rows = [json.loads(row) for row in stream]
+    if not rows or len(rows) != len({r["seed"] for r in rows}):
+        raise ValueError("Missing or duplicated seeds")
+    errors = np.abs([r["whittle_minus_exact_log_ratios"] for r in rows])
+    assert errors.shape == (len(rows), 8)
+    metrics = (
+        "package_max_error_in_sigma",
+        "max_abs_logdet_error",
+        "max_abs_delta_freq_exact",
+        "whittle_minus_exact_logdet",
+        "whittle_minus_exact_log_density_at_truth",
+    )
+    print(
+        json.dumps(
+            dict(
+                trials=errors.size,
+                abs_whittle_error_p50_p95_max=np.percentile(
+                    errors, [50, 95, 100]
+                ).tolist(),
+                maxima={k: max(abs(r[k]) for r in rows) for k in metrics},
+            ),
+            indent=2,
         )
-        maximum = {k: max(abs(r[k]) for r in rows) for k in metrics}
-        print(
-            json.dumps(
-                dict(
-                    model=model,
-                    trials=errors.size,
-                    abs_whittle_error_p50_p95_max=np.percentile(
-                        errors, [50, 95, 100]
-                    ).tolist(),
-                    maxima=maximum,
-                ),
-                indent=2,
-            )
-        )
-    if groups["archive"] != groups["tdi15"]:
-        raise ValueError("Noise models must use the same seeds")
+    )
 
 
 if __name__ == "__main__":
@@ -239,7 +210,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--correlations",
         action="store_true",
-        help="Check the effective PSD across the 100 injection bands, without sampling.",
+        help="Check the PSD across the 100 injection bands, without sampling.",
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=[9, 0, 53])
     parser.add_argument("--summarize", metavar="JSONL")
@@ -254,5 +225,4 @@ if __name__ == "__main__":
         raise SystemExit
     jgb = study.make_jgb(grid)
     for seed in args.seeds:
-        for model in ("archive", "tdi15"):
-            print(json.dumps(check(seed, grid, jgb, model)), flush=True)
+        print(json.dumps(check(seed, grid, jgb)), flush=True)
