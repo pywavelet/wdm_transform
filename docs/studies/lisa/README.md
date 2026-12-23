@@ -138,3 +138,11 @@ python likelihood_line.py
 The study summary flags any divergent transitions or a split R-hat of
 1.05 or more in a sampled coordinate. These checks on likelihood values
 cannot establish chain convergence or prior-predictive calibration.
+
+### Sampling diagnostics
+
+The [archived study summary](https://github.com/pywavelet/wdm_transform/blob/1a9b7f01c27a4c29a5bf81d311d2e516dcfa0a3c/docs/studies/lisa/README.md#L8-L16)
+reports zero divergences and split R-hat below 1.05 for all four sampled
+coordinates across 100 injections. These are reported diagnostics from
+the original simulations. The scripts above regenerate the likelihood
+checks without regenerating the original chains.

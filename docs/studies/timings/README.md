@@ -28,3 +28,8 @@ maximum relative reconstruction error across the three spectra. The
 speed-up is the median serial time divided by the median batch time.
 The script also checks the batched coefficients against the three separate
 projections. Device transfers, compilation and validation are outside the timer.
+
+To plot the archived measurements, run
+`python docs/studies/timings/plot.py --output runtimes.pdf` at the repository root.
+Only NumPy and Matplotlib are needed. The plotter verifies the sampling
+parameters, reconstruction bounds and individual medians before plotting.
