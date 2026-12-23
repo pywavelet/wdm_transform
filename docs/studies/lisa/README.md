@@ -97,3 +97,44 @@ population plots and estimates JSD from smoothed marginal densities.
 lisa_venv/bin/python summarize_gb_study.py
 lisa_venv/bin/python plot_gb_study.py --seed 9
 ```
+
+## Checking the likelihood without running MCMC
+
+Use the scripts in this directory with the published 1.0.0 wheel. To repeat
+the checks from the repository root with Python 3.13, run
+
+```bash
+python -m venv /tmp/wdm-lisa-check
+source /tmp/wdm-lisa-check/bin/activate
+python -m pip install wdm-transform==1.0.0 numpy==2.4.4 scipy==1.17.1 matplotlib==3.10.8 \
+    jax==0.9.2 numpyro==0.20.1 jaxgb==0.2.1 lisaorbits==3.1.0 \
+    healpy==1.20.1 astropy==7.2.0 lisaconstants==2.0.2
+cd docs/studies/lisa
+python likelihood_dense.py
+python likelihood_lisa.py --correlations
+python likelihood_lisa.py --seeds $(seq 0 99) > /tmp/wdm-lisa-check/ratios.jsonl
+python likelihood_lisa.py --summarize /tmp/wdm-lisa-check/ratios.jsonl
+python likelihood_line.py
+```
+
+* The dense check evaluates the inverse and determinant of a retained
+  covariance block against a direct calculation for a small WDM basis.
+* The LISA check regenerates the 100 injections and scores eight parameter
+  offsets per injection. It compares Fourier, correlated WDM and independent
+  WDM log likelihood ratios. The last two use identical retained pixels.
+  The maximum differences between these WDM log ratios are 0.0124 for
+  the effective spectrum and 0.000142 for the TDI 1.5 check. The latter
+  uses its own consistent noise draws and rescales each binary to its
+  target SNR. Neither calculation samples a posterior.
+* The line test holds the frequency and its derivative fixed and solves
+  for the conditional Gaussian posterior of the two amplitude components.
+  For each seed it computes the larger absolute mean shift in units of the
+  corresponding correlated posterior standard deviation. Increasing the
+  power in bin 30276 of channel A by a factor of ten gives a median shift
+  of 0.195 and maximum of 1.78 across 100 seeds. The test compares two
+  noise models on paired random draws. It does not measure the bias of a
+  four-parameter fit.
+
+The study summary flags any divergent transitions or a split R-hat of
+1.05 or more in a sampled coordinate. These checks on likelihood values
+cannot establish chain convergence or prior-predictive calibration.
